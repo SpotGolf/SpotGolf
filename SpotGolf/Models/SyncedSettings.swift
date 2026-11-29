@@ -11,6 +11,8 @@ struct SyncedSettings: Codable, Equatable {
 
     var stationaryThreshold: Double
     var greenZone: Double
+    /// Seconds a stroke question stays up on the watch with no tap.
+    var watchQuestionTimeout: Double
     var sharePins: Bool
     /// Sorted by club ID, so the same bag always compares equal.
     var clubs: [Club]
@@ -20,15 +22,29 @@ struct SyncedSettings: Codable, Equatable {
     init(defaults: UserDefaults, bag: GolfBagStore) {
         stationaryThreshold = defaults.double(forKey: SettingsKey.stationaryThreshold)
         greenZone = defaults.double(forKey: SettingsKey.greenZone)
+        watchQuestionTimeout = defaults.double(forKey: SettingsKey.watchQuestionTimeout)
         sharePins = defaults.bool(forKey: SettingsKey.sharePins)
         clubs = bag.entries.map { Club(clubID: $0.clubID, distance: $0.distance) }
     }
 
-    init(stationaryThreshold: Double, greenZone: Double, sharePins: Bool, clubs: [Club]) {
+    init(stationaryThreshold: Double, greenZone: Double,
+         watchQuestionTimeout: Double = RoundSettingsMessage.defaultQuestionTimeout, sharePins: Bool, clubs: [Club]) {
         self.stationaryThreshold = stationaryThreshold
         self.greenZone = greenZone
+        self.watchQuestionTimeout = watchQuestionTimeout
         self.sharePins = sharePins
         self.clubs = clubs.sorted { $0.clubID < $1.clubID }
+    }
+
+    /// Settings saved before the watch asked about strokes have the default timeout.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        stationaryThreshold = try values.decode(Double.self, forKey: .stationaryThreshold)
+        greenZone = try values.decode(Double.self, forKey: .greenZone)
+        watchQuestionTimeout = try values.decodeIfPresent(Double.self, forKey: .watchQuestionTimeout)
+            ?? RoundSettingsMessage.defaultQuestionTimeout
+        sharePins = try values.decode(Bool.self, forKey: .sharePins)
+        clubs = try values.decode([Club].self, forKey: .clubs)
     }
 
     /// Makes this phone's settings match.
@@ -36,6 +52,7 @@ struct SyncedSettings: Codable, Equatable {
     func apply(defaults: UserDefaults, bag: GolfBagStore) {
         defaults.set(stationaryThreshold, forKey: SettingsKey.stationaryThreshold)
         defaults.set(greenZone, forKey: SettingsKey.greenZone)
+        defaults.set(watchQuestionTimeout, forKey: SettingsKey.watchQuestionTimeout)
         defaults.set(sharePins, forKey: SettingsKey.sharePins)
         if bag.entries.map({ Club(clubID: $0.clubID, distance: $0.distance) }) != clubs {
             bag.replace(with: clubs.map { ($0.clubID, $0.distance) })

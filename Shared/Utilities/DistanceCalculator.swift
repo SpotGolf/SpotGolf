@@ -18,6 +18,7 @@ struct FeatureDistance: Identifiable {
 
 enum DistanceCalculator {
     private static let metersToYards = 1.09361
+    private static let metersToFeet = 3.28084
 
     static func yards(from a: CLLocation, to b: CLLocation) -> Double {
         a.distance(from: b) * metersToYards
@@ -33,6 +34,20 @@ enum DistanceCalculator {
 
     static func formattedYards(from a: Stroke, to b: Stroke) -> String {
         formattedYards(from: a.location, to: b.location)
+    }
+
+    /// Yards from `location` to the pin of hole `holeIndex`, or to the center of its green without
+    /// one. Nil without a green or location.
+    static func yardsToPin(_ round: Round, holeIndex: Int, from location: CLLocation?) -> Int? {
+        guard let target = round.targetCoordinate(holeIndex: holeIndex), let location else { return nil }
+        return Int(yards(from: location, to: CLLocation(latitude: target.latitude, longitude: target.longitude)))
+    }
+
+    /// Feet from `location` to the pin of hole `holeIndex`, or to the center of its green without
+    /// one. Nil without a green.
+    static func feetToPin(_ round: Round, holeIndex: Int, from location: CLLocation) -> Double? {
+        guard let target = round.targetCoordinate(holeIndex: holeIndex) else { return nil }
+        return location.distance(from: CLLocation(latitude: target.latitude, longitude: target.longitude)) * metersToFeet
     }
 
     /// Yards to the front and back of the green along the line of play, and to `middle`: the pin,

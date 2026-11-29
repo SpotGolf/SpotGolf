@@ -23,13 +23,19 @@ struct StrokeSuggestion: Identifiable, Equatable {
     /// full swing, the start of the stop for a putt, chip or stop (see `id(at:)`). A swing that has
     /// not been placed yet uses its own time.
     var id: UUID
+    /// For a full swing `StrokeFinder` placed: when the last full swing at its spot was made,
+    /// which is the shot or a swing after it. The watch asks about the spot again after a newer
+    /// one. Nil for everything else.
+    var latestSwingAt: Date?
 
-    init(timestamp: Date, kind: Kind, coordinate: CLLocationCoordinate2D? = nil, id: UUID? = nil) {
+    init(timestamp: Date, kind: Kind, coordinate: CLLocationCoordinate2D? = nil, id: UUID? = nil,
+         latestSwingAt: Date? = nil) {
         self.timestamp = timestamp
         self.kind = kind
         self.latitude = coordinate?.latitude
         self.longitude = coordinate?.longitude
         self.id = id ?? Self.id(at: timestamp)
+        self.latestSwingAt = latestSwingAt
     }
 
     /// A swing the watch detected, not yet placed.

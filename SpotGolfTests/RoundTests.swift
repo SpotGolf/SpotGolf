@@ -95,6 +95,7 @@ final class RoundTests: XCTestCase {
         var round = Round(courseSelection: .test)
         let stroke = Stroke(coordinate: CLLocationCoordinate2D(latitude: 33.45, longitude: -112.07))
         round.addStroke(stroke, toHoleIndex: 0)
+        round.setPlayingHole(3, at: round.date.addingTimeInterval(600))
 
         let decoded = try saved(round)
 
@@ -199,7 +200,7 @@ final class RoundTests: XCTestCase {
     func testSetPlayingHoleLeavesTheDisplayHoleAndTheTimelineAlone() {
         let round = Round(courseSelection: .test)
 
-        XCTAssertTrue(round.setPlayingHole(5))
+        XCTAssertTrue(round.setPlayingHole(5, at: round.date.addingTimeInterval(600)))
 
         XCTAssertEqual(round.playingHoleIndex, 5)
         XCTAssertEqual(round.playingHoleNumber, 6)
@@ -218,24 +219,86 @@ final class RoundTests: XCTestCase {
 
     func testSetPlayingHoleIgnoresTheSameHoleAndHolesOffTheCourse() {
         let round = Round(courseSelection: .test)
-        round.setPlayingHole(2)
+        let later = round.date.addingTimeInterval(600)
+        round.setPlayingHole(2, at: later)
 
-        XCTAssertFalse(round.setPlayingHole(2))
-        XCTAssertFalse(round.setPlayingHole(-1))
-        XCTAssertFalse(round.setPlayingHole(round.lastHoleIndex + 1))
-        XCTAssertTrue(round.setPlayingHole(round.lastHoleIndex))
+        XCTAssertFalse(round.setPlayingHole(2, at: later))
+        XCTAssertFalse(round.setPlayingHole(-1, at: later))
+        XCTAssertFalse(round.setPlayingHole(round.lastHoleIndex + 1, at: later))
+        XCTAssertEqual(round.playingHoleChanges, [PlayingHoleChange(holeIndex: 2, changedAt: later)],
+                       "A change that is refused is not kept")
+        XCTAssertTrue(round.setPlayingHole(round.lastHoleIndex, at: later))
+    }
+
+    func testThePlayingHoleAtATimeFollowsItsChanges() {
+        let round = Round(courseSelection: .test)
+        func after(_ seconds: TimeInterval) -> Date { round.date.addingTimeInterval(seconds) }
+        XCTAssertEqual(round.playingHoleIndex(at: after(300)), 0, "The round starts on the first hole")
+
+        round.setPlayingHole(1, at: after(600))
+        round.setPlayingHole(2, at: after(1200))
+
+        XCTAssertEqual(round.playingHoleChanges, [PlayingHoleChange(holeIndex: 1, changedAt: after(600)),
+                                                  PlayingHoleChange(holeIndex: 2, changedAt: after(1200))])
+        XCTAssertEqual(round.playingHoleIndex(at: after(0)), 0)
+        XCTAssertEqual(round.playingHoleIndex(at: after(599)), 0)
+        XCTAssertEqual(round.playingHoleIndex(at: after(600)), 1)
+        XCTAssertEqual(round.playingHoleIndex(at: after(1199)), 1, "The last putt of hole 2, asked about on hole 3")
+        XCTAssertEqual(round.playingHoleIndex(at: after(1200)), 2)
+        XCTAssertEqual(round.playingHoleIndex(at: after(5000)), 2)
+    }
+
+    func testAHolePickedLaterLeavesEarlierTimesOnTheirHole() {
+        let round = Round(courseSelection: .test)
+        func after(_ seconds: TimeInterval) -> Date { round.date.addingTimeInterval(seconds) }
+        // The watch moved on too early, and the player tapped back
+        round.setPlayingHole(1, at: after(600))
+        round.setPlayingHole(0, at: after(700))
+
+        XCTAssertEqual(round.playingHoleIndex(at: after(650)), 1, "A shot hit before the tap keeps its hole")
+        XCTAssertEqual(round.playingHoleIndex(at: after(700)), 0)
+        XCTAssertEqual(round.playingHoleIndex, 0)
+    }
+
+    func testWasPlayingAHoleDuringAStretchOfTime() {
+        let round = Round(courseSelection: .test)
+        func after(_ seconds: TimeInterval) -> Date { round.date.addingTimeInterval(seconds) }
+        round.setPlayingHole(1, at: after(600))
+        round.setPlayingHole(2, at: after(1200))
+
+        XCTAssertTrue(round.wasPlayingHole(0, from: after(100), to: after(200)))
+        XCTAssertFalse(round.wasPlayingHole(1, from: after(100), to: after(200)))
+        // A stop that began just before the hole changed is on both holes
+        XCTAssertTrue(round.wasPlayingHole(0, from: after(590), to: after(700)))
+        XCTAssertTrue(round.wasPlayingHole(1, from: after(590), to: after(700)))
+        XCTAssertFalse(round.wasPlayingHole(2, from: after(590), to: after(700)))
+        XCTAssertTrue(round.wasPlayingHole(1, from: after(700), to: after(800)))
+        XCTAssertFalse(round.wasPlayingHole(0, from: after(700), to: after(800)))
+        XCTAssertTrue(round.wasPlayingHole(2, from: after(1300), to: after(1400)))
+    }
+
+    func testAChangeTimedJustBeforeTheLastOneStillWins() {
+        let round = Round(courseSelection: .test)
+        func after(_ seconds: TimeInterval) -> Date { round.date.addingTimeInterval(seconds) }
+        // An arrow tap, then a GPS change from a fix that is a moment older than the tap
+        round.setPlayingHole(4, at: after(600))
+        round.setPlayingHole(5, at: after(599))
+
+        XCTAssertEqual(round.playingHoleIndex(at: after(599.5)), 5)
+        XCTAssertEqual(round.playingHoleIndex(at: after(700)), 5)
+        XCTAssertEqual(round.playingHoleIndex, 5)
     }
 
     func testPlayingHoleStrokesAndCourseHole() {
         let stroke1 = Stroke(coordinate: CLLocationCoordinate2D(latitude: 33.0, longitude: -112.0))
         let stroke2 = Stroke(coordinate: CLLocationCoordinate2D(latitude: 34.0, longitude: -113.0))
         let round = Round(holes: [RoundHole(strokes: [stroke1]), RoundHole(strokes: [stroke2])], courseSelection: .test)
-        round.setPlayingHole(1)
+        round.setPlayingHole(1, at: round.date.addingTimeInterval(600))
 
         XCTAssertEqual(round.playingHoleStrokes.map(\.id), [stroke2.id])
         XCTAssertEqual(round.playingCourseHole?.number, 2)
         // A hole play has not reached has no strokes
-        round.setPlayingHole(7)
+        round.setPlayingHole(7, at: round.date.addingTimeInterval(700))
         XCTAssertTrue(round.playingHoleStrokes.isEmpty)
     }
 
@@ -872,6 +935,9 @@ final class RoundTests: XCTestCase {
         XCTAssertEqual(a.holeStarts, b.holeStarts, file: file, line: line)
         XCTAssertEqual(a.displayHole, b.displayHole, file: file, line: line)
         XCTAssertEqual(a.playingHoleIndex, b.playingHoleIndex, file: file, line: line)
+        XCTAssertEqual(a.playingHoleChanges, b.playingHoleChanges, file: file, line: line)
+        XCTAssertEqual(a.watchChangeNumber, b.watchChangeNumber, file: file, line: line)
+        XCTAssertEqual(a.pendingWatchChanges, b.pendingWatchChanges, file: file, line: line)
         XCTAssertEqual(a.courseSelection, b.courseSelection, file: file, line: line)
         XCTAssertEqual(a.pins, b.pins, file: file, line: line)
     }

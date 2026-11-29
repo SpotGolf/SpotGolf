@@ -222,11 +222,26 @@ final class RoundStoreTests: XCTestCase {
 
     func testPlayingHoleSurvivesNewStoreInstance() {
         let id = startRound()
-        store.setPlayingHole(6)
+        let now = Date()
+        store.setPlayingHole(6, at: now)
 
         let reloaded = RoundStore(context: ModelContext(container))
 
         XCTAssertEqual(reloaded.round(id)?.playingHoleIndex, 6)
+        XCTAssertEqual(reloaded.round(id)?.playingHoleChanges, [PlayingHoleChange(holeIndex: 6, changedAt: now)])
+    }
+
+    func testSetPlayingHoleKeepsEachChangeWithItsTime() {
+        let id = startRound()
+        let start = Date()
+
+        store.setPlayingHole(1, at: start.addingTimeInterval(600))
+        store.setPlayingHole(1, at: start.addingTimeInterval(650))
+        store.setPlayingHole(2, roundID: id, at: start.addingTimeInterval(1200))
+
+        XCTAssertEqual(store.round(id)?.playingHoleChanges.map(\.holeIndex), [1, 2], "The same hole again is no change")
+        XCTAssertEqual(store.round(id)?.playingHoleIndex(at: start.addingTimeInterval(900)), 1)
+        XCTAssertEqual(store.round(id)?.playingHoleIndex(at: start.addingTimeInterval(1200)), 2)
     }
 
     // MARK: - Tee
@@ -848,6 +863,138 @@ final class RoundStoreTests: XCTestCase {
 
     func testApplyStrokesForUnknownRoundIsIgnored() {
         XCTAssertFalse(store.applyStrokes(StrokesSnapshot(roundID: UUID(), version: 1, holes: [])))
+    }
+
+    // MARK: - Strokes changed on the watch
+
+    func testAWatchChangeIsMadeAtOnceAndKeptUntilThePhoneAppliesIt() {
+        let id = startRound()
+        let stroke = makeStroke(origin: .suggestion(id: UUID()), hitAt: Date())
+
+        XCTAssertTrue(store.addWatchChange(.add(stroke: stroke, holeIndex: 1), roundID: id))
+
+        XCTAssertEqual(store.round(id)?.hole(at: 1).strokes, [stroke])
+        XCTAssertEqual(store.round(id)?.watchChangeNumber, 1)
+        XCTAssertEqual(store.round(id)?.pendingWatchChanges,
+                       [StrokeChange(number: 1, change: .add(stroke: stroke, holeIndex: 1))])
+        XCTAssertEqual(store.round(id)?.strokesVersion, 0, "The version is the phone's")
+        XCTAssertTrue(strokeChanges.isEmpty)
+
+        let reloaded = RoundStore(context: ModelContext(container))
+        XCTAssertEqual(reloaded.round(id)?.pendingWatchChanges, store.round(id)?.pendingWatchChanges)
+        XCTAssertEqual(reloaded.round(id)?.watchChangeNumber, 1)
+        XCTAssertFalse(store.addWatchChange(.add(stroke: makeStroke(), holeIndex: 0), roundID: UUID()))
+    }
+
+    func testASnapshotFromBeforeThePhoneAppliedAWatchChangeKeepsTheChange() throws {
+        let id = startRound()
+        let added = makeStroke(origin: .suggestion(id: UUID()))
+        let sevenIron = try XCTUnwrap(Club.named("7i"))
+        store.addWatchChange(.add(stroke: added, holeIndex: 1), roundID: id)
+        store.addWatchChange(.setClub(strokeID: added.id, clubID: sevenIron.id), roundID: id)
+        let onPhone = makeStroke(latitude: 34.0, longitude: -113.0)
+
+        XCTAssertTrue(store.applyStrokes(StrokesSnapshot(roundID: id, version: 3, holes: [[onPhone]])))
+
+        var withClub = added
+        withClub.clubID = "7i"
+        XCTAssertEqual(store.round(id)?.holes.map(\.strokes), [[onPhone], [withClub]])
+        XCTAssertEqual(store.round(id)?.pendingWatchChanges.map(\.number), [1, 2])
+        XCTAssertEqual(store.round(id)?.strokesVersion, 3)
+    }
+
+    func testASnapshotDropsTheWatchChangesThePhoneApplied() throws {
+        let id = startRound()
+        let added = makeStroke(origin: .suggestion(id: UUID()))
+        store.addWatchChange(.add(stroke: added, holeIndex: 0), roundID: id)
+        store.addWatchChange(.setClub(strokeID: added.id, clubID: "7i"), roundID: id)
+
+        // The phone has added the stroke, but not yet set its club
+        XCTAssertTrue(store.applyStrokes(StrokesSnapshot(roundID: id, version: 1, holes: [[added]], appliedWatchChange: 1)))
+
+        XCTAssertEqual(store.round(id)?.pendingWatchChanges.map(\.number), [2])
+        XCTAssertEqual(store.round(id)?.hole(at: 0).strokes.map(\.clubID), ["7i"], "The club is set again on top")
+
+        var withClub = added
+        withClub.clubID = "7i"
+        XCTAssertTrue(store.applyStrokes(StrokesSnapshot(roundID: id, version: 2, holes: [[withClub]], appliedWatchChange: 2)))
+        XCTAssertEqual(store.round(id)?.pendingWatchChanges, [])
+        XCTAssertEqual(store.round(id)?.hole(at: 0).strokes, [withClub])
+    }
+
+    func testASnapshotWithTheSameVersionStillSaysAWatchChangeWasApplied() {
+        let id = startRound()
+        store.addWatchChange(.add(stroke: makeStroke(origin: .suggestion(id: UUID())), holeIndex: 0), roundID: id)
+
+        // The phone applied the change without adding the stroke: its suggestion was taken already
+        XCTAssertTrue(store.applyStrokes(StrokesSnapshot(roundID: id, version: 0, holes: [], appliedWatchChange: 1)))
+
+        XCTAssertEqual(store.round(id)?.allStrokes, [])
+        XCTAssertEqual(store.round(id)?.pendingWatchChanges, [])
+        XCTAssertFalse(store.applyStrokes(StrokesSnapshot(roundID: id, version: 0, holes: [], appliedWatchChange: 1)),
+                       "Nothing new the second time")
+    }
+
+    func testAStrokeDeletedOnThePhoneAfterItWasAppliedStaysDeleted() {
+        let id = startRound()
+        let added = makeStroke(origin: .suggestion(id: UUID()))
+        store.addWatchChange(.add(stroke: added, holeIndex: 0), roundID: id)
+        store.applyStrokes(StrokesSnapshot(roundID: id, version: 1, holes: [[added]], appliedWatchChange: 1))
+
+        store.applyStrokes(StrokesSnapshot(roundID: id, version: 2, holes: [[]], appliedWatchChange: 1))
+
+        XCTAssertEqual(store.round(id)?.allStrokes, [])
+    }
+
+    func testAWatchThatGotTheRoundAgainCountsOnFromThePhonesNumber() {
+        let id = startRound()
+
+        store.applyStrokes(StrokesSnapshot(roundID: id, version: 4, holes: [[makeStroke()]], appliedWatchChange: 5))
+        store.addWatchChange(.add(stroke: makeStroke(), holeIndex: 0), roundID: id)
+
+        XCTAssertEqual(store.round(id)?.pendingWatchChanges.map(\.number), [6])
+    }
+
+    func testThePhoneAppliesWatchChangesInOrderAndOnlyOnce() {
+        let id = startRound()
+        let hitAt = Date().addingTimeInterval(600)
+        let added = makeStroke(origin: .suggestion(id: UUID()), hitAt: hitAt)
+        let changes = [StrokeChange(number: 2, change: .setClub(strokeID: added.id, clubID: "7i")),
+                       StrokeChange(number: 1, change: .add(stroke: added, holeIndex: 1))]
+
+        XCTAssertTrue(store.applyWatchChanges(changes, roundID: id))
+
+        var withClub = added
+        withClub.clubID = "7i"
+        XCTAssertEqual(store.round(id)?.hole(at: 1).strokes, [withClub])
+        XCTAssertEqual(store.round(id)?.watchChangeNumber, 2)
+        XCTAssertEqual(store.round(id)?.strokesVersion, 2)
+        XCTAssertEqual(store.round(id)?.strokesSnapshot.appliedWatchChange, 2)
+        XCTAssertEqual(strokeVersions, [1, 2], "Each change sends the strokes")
+        XCTAssertEqual(store.round(id)?.startOfHole(1), hitAt, "The stroke starts its hole, like one added on the phone")
+        XCTAssertEqual(store.round(id)?.displayHoleIndex, 0, "The hole the phone shows stays")
+
+        XCTAssertFalse(store.applyWatchChanges(changes, roundID: id))
+        XCTAssertFalse(store.applyWatchChanges([changes[1]], roundID: id))
+        XCTAssertEqual(store.round(id)?.allStrokes, [withClub])
+        XCTAssertEqual(store.round(id)?.strokesVersion, 2)
+        XCTAssertFalse(store.applyWatchChanges(changes, roundID: UUID()))
+    }
+
+    func testThePhoneDoesNotAddAStrokeWhoseSuggestionIsAStrokeAlready() {
+        let id = startRound()
+        let suggestion = UUID()
+        let onPhone = makeStroke(origin: .suggestion(id: suggestion))
+        store.addStroke(to: id, holeIndex: 0, stroke: onPhone)
+
+        let isNew = store.applyWatchChanges(
+            [StrokeChange(number: 1, change: .add(stroke: makeStroke(origin: .suggestion(id: suggestion)), holeIndex: 0))],
+            roundID: id)
+
+        XCTAssertTrue(isNew, "Applied, though it added nothing")
+        XCTAssertEqual(store.round(id)?.allStrokes, [onPhone])
+        XCTAssertEqual(store.round(id)?.watchChangeNumber, 1)
+        XCTAssertEqual(store.round(id)?.strokesVersion, 1)
     }
 
     // MARK: - deleteRound

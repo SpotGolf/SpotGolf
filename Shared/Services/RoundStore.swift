@@ -137,11 +137,11 @@ class RoundStore {
         changed(round)
     }
 
-    /// Watch: puts the player on a hole. The active round when `roundID` is nil. Never sent to
-    /// the phone.
-    func setPlayingHole(_ index: Int, roundID: UUID? = nil) {
+    /// Watch: puts the player on a hole from `date` on, which is kept with the change. The active
+    /// round when `roundID` is nil. Never sent to the phone.
+    func setPlayingHole(_ index: Int, roundID: UUID? = nil, at date: Date = Date()) {
         guard let id = roundID ?? activeRound?.id, let round = round(id),
-              round.setPlayingHole(index) else { return }
+              round.setPlayingHole(index, at: date) else { return }
         changed(round)
     }
 
@@ -262,19 +262,74 @@ class RoundStore {
         changed(round)
     }
 
-    /// Applies the phone's strokes on the watch when the snapshot is newer than the last one applied.
+    /// Applies the phone's strokes on the watch when the snapshot is newer than the last one
+    /// applied, or says the phone has applied a stroke change the watch still keeps. The changes
+    /// the phone has not applied yet stay kept, and are made again on top of the snapshot: it is
+    /// from before them. So a stroke the player just added on the watch does not vanish, and a
+    /// stroke deleted on the phone after it was applied stays deleted.
     @discardableResult
     func applyStrokes(_ snapshot: StrokesSnapshot) -> Bool {
-        guard let round = round(snapshot.roundID), snapshot.version > round.strokesVersion else { return false }
+        guard let round = round(snapshot.roundID), snapshot.version >= round.strokesVersion else { return false }
+        let applied = snapshot.appliedWatchChange
+        guard snapshot.version > round.strokesVersion
+                || round.pendingWatchChanges.contains(where: { $0.number <= applied }) else { return false }
         var holes = snapshot.holes.map { RoundHole(strokes: $0) }
         if holes.isEmpty {
             holes = [RoundHole()]
         }
         round.holes = holes
+        round.pendingWatchChanges.removeAll { $0.number <= applied }
+        for change in round.pendingWatchChanges {
+            round.apply(change.change)
+        }
+        // A watch that got the round again, after deleting it, counts on from the phone's number
+        round.watchChangeNumber = max(round.watchChangeNumber, applied)
         round.updateStats()
         round.strokesVersion = snapshot.version
         changed(round)
         return true
+    }
+
+    // MARK: - Strokes changed on the watch
+
+    /// Watch: makes a stroke change on the watch's copy of the round at once, and keeps it,
+    /// numbered, until a snapshot says the phone has applied it. Returns false without the round.
+    @discardableResult
+    func addWatchChange(_ change: StrokeChange.Change, roundID: UUID) -> Bool {
+        guard let round = round(roundID) else { return false }
+        round.watchChangeNumber += 1
+        round.pendingWatchChanges.append(StrokeChange(number: round.watchChangeNumber, change: change))
+        round.apply(change)
+        round.updateStats()
+        changed(round)
+        return true
+    }
+
+    /// Phone: applies the watch's stroke changes numbered after the last one applied, in order.
+    /// A stroke whose suggestion is a stroke already is not added again: the user took the
+    /// suggestion on the phone first. Returns true when any change was new, whether or not it
+    /// changed a stroke.
+    @discardableResult
+    func applyWatchChanges(_ changes: [StrokeChange], roundID: UUID) -> Bool {
+        guard let round = round(roundID) else { return false }
+        var isNew = false
+        for change in changes.sorted(by: { $0.number < $1.number }) where change.number > round.watchChangeNumber {
+            // Set first, so the snapshot the change sends says it is applied
+            round.watchChangeNumber = change.number
+            isNew = true
+            switch change.change {
+            case .add(let stroke, let holeIndex):
+                if case .suggestion(let id) = stroke.origin, round.takenSuggestionIDs.contains(id) { continue }
+                addStroke(to: roundID, holeIndex: holeIndex, stroke: stroke)
+            case .setClub(let strokeID, let clubID):
+                guard let club = Club.named(clubID) else { continue }
+                setStrokeClub(strokeID: strokeID, club: club, in: roundID)
+            }
+        }
+        if isNew {
+            changed(round)
+        }
+        return isNew
     }
 
     private func changeStroke(_ strokeID: UUID, in roundID: UUID, _ change: @escaping (inout Stroke) -> Void) {

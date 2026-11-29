@@ -97,7 +97,7 @@ final class RoundTracker {
             holeNumber: round.displayHoleNumber,
             par: round.displayCourseHole?.par,
             yardsToGreen: round.isActive
-                ? HoleOverview.yardsToPin(round, holeIndex: round.displayHoleIndex, from: location)
+                ? DistanceCalculator.yardsToPin(round, holeIndex: round.displayHoleIndex, from: location)
                 : nil,
             toPin: round.hasKnownPin(holeIndex: round.displayHoleIndex),
             previousYards: HoleOverview.previousYards(strokes: round.displayHoleStrokes, from: round.isActive ? location : nil),

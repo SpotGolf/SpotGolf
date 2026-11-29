@@ -366,8 +366,8 @@ struct RoundMapLayer: View {
 
     /// Yards from `coordinate` to the shown hole's pin, or its green's center without one.
     private func yardsToPin(from coordinate: CLLocationCoordinate2D) -> Int? {
-        HoleOverview.yardsToPin(round, holeIndex: shownHoleIndex,
-                                from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+        DistanceCalculator.yardsToPin(round, holeIndex: shownHoleIndex,
+                                      from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
     }
 
     /// The Caddie's shot pattern: the regions that hold 95%, 80% and 50% of the club's shots,

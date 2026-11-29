@@ -13,14 +13,18 @@ struct LaunchOptions {
     var needsAppUpdate = false
     /// `--drill-consent` (watch): Putt Data Sharing as if the phone had sent consent.
     var hasDrillConsent = false
+    /// `--ask-strokes` (watch): the first change of the playing hole asks about a shot and then
+    /// a putt on the first hole, as walking away from them does. UI tests have no swings to find.
+    var asksAboutStrokes = false
 
     init(isUITesting: Bool = false, keepsRounds: Bool = false, startsRound: Bool = false, needsAppUpdate: Bool = false,
-         hasDrillConsent: Bool = false) {
+         hasDrillConsent: Bool = false, asksAboutStrokes: Bool = false) {
         self.isUITesting = isUITesting
         self.keepsRounds = keepsRounds
         self.startsRound = startsRound
         self.needsAppUpdate = needsAppUpdate
         self.hasDrillConsent = hasDrillConsent
+        self.asksAboutStrokes = asksAboutStrokes
     }
 
     init(arguments: [String]) {
@@ -29,6 +33,7 @@ struct LaunchOptions {
         startsRound = arguments.contains("--start-round")
         needsAppUpdate = arguments.contains("--needs-app-update")
         hasDrillConsent = arguments.contains("--drill-consent")
+        asksAboutStrokes = arguments.contains("--ask-strokes")
     }
 
     static let current = LaunchOptions(arguments: CommandLine.arguments)

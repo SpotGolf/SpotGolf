@@ -96,6 +96,26 @@ final class StrokeFinderSuggestionTests: XCTestCase {
         XCTAssertEqual(found.first?.kind, .swing(peakG: 24))
     }
 
+    func testAShotSaysWhenTheLastFullSwingAtItsSpotWasMade() {
+        var track = Track()
+        track.walk(north: 150)
+        track.stand(10)
+        let practice = track.swing(peakG: 12)
+        track.stand(10)
+        let stroke = track.swing(peakG: 24)
+        track.stand(10)
+        let after = track.swing(peakG: 11)
+        track.walk(north: 290)
+        track.stand(20)
+        let putt = track.gatedContact()
+        track.stand(10)
+
+        let found = suggestions(track, [practice, stroke, after], contacts: [putt])
+        XCTAssertEqual(found.map(\.timestamp), [stroke.timestamp, putt.timestamp])
+        XCTAssertEqual(found.first?.latestSwingAt, after.timestamp)
+        XCTAssertNil(found.last?.latestSwingAt, "Only a full swing has one")
+    }
+
     func testSoftSwingInTheFairwayIsNotAStroke() {
         var track = Track()
         track.walk(north: 150)

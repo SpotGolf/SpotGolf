@@ -45,6 +45,8 @@ struct WatchRoundView: View {
                 .overlay {
                     if services.asksToEndRound {
                         endRoundPrompt
+                    } else if let pane = services.strokePane {
+                        StrokePromptView(pane: pane)
                     }
                 }
             } else {

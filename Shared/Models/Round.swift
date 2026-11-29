@@ -51,6 +51,19 @@ final class Round {
     /// watch's GPS moves it on (`HoleAdvancer`) and the watch's arrows set it. Its own attribute
     /// with a default, so rounds saved before it existed still open.
     var playingHoleIndex: Int = 0
+    /// Watch only: every change of the playing hole, oldest first. The round starts on hole 0.
+    /// It says which hole the watch was playing when a shot or a putt was hit; see
+    /// `playingHoleIndex(at:)`. Never sent to the phone. Its own attribute with a default, so
+    /// rounds saved before it existed still open.
+    var playingHoleChanges: [PlayingHoleChange] = []
+    /// Counts the stroke changes made on the watch. Watch: the number of its last change. Phone:
+    /// the number of the watch's last change it has applied. Its own attribute with a default,
+    /// so rounds saved before it existed still open.
+    var watchChangeNumber: Int = 0
+    /// Watch only: its stroke changes the phone has not yet said it applied, oldest first. They
+    /// are put back on top of a strokes snapshot from before the phone applied them. One encoded
+    /// column, like `courseSelection`.
+    @Attribute(.codable) var pendingWatchChanges: [StrokeChange] = []
     /// Stored as one encoded column: `Course` comes from CourseDataSwift and has optional values,
     /// and SwiftData crashes reading change history (which `@Query` does) for an optional value
     /// inside a struct it splits into columns. See plans/2026-10-19-swiftdata-models.md.
@@ -207,13 +220,26 @@ final class Round {
         hole(at: playingHoleIndex).strokes
     }
 
-    /// Puts the player on hole `index`, on the watch. Returns false when they are on it already
-    /// or it is not on the course.
+    /// Puts the player on hole `index` from `date` on, on the watch. Returns false when they are
+    /// on it already or it is not on the course.
     @discardableResult
-    func setPlayingHole(_ index: Int) -> Bool {
+    func setPlayingHole(_ index: Int, at date: Date) -> Bool {
         guard index != playingHoleIndex, index >= 0, index <= lastHoleIndex else { return false }
         playingHoleIndex = index
+        playingHoleChanges.append(PlayingHoleChange(holeIndex: index, changedAt: date))
         return true
+    }
+
+    /// The hole the watch was playing at `date`: the hole of the latest change made by then, or
+    /// hole 0 before the first. A hole changed after a shot was hit leaves the shot on its hole.
+    func playingHoleIndex(at date: Date) -> Int {
+        playingHoleChanges.last { $0.changedAt <= date }?.holeIndex ?? 0
+    }
+
+    /// True when the watch was playing hole `index` at any time from `start` to `end`.
+    func wasPlayingHole(_ index: Int, from start: Date, to end: Date) -> Bool {
+        playingHoleIndex(at: start) == index
+            || playingHoleChanges.contains { $0.holeIndex == index && $0.changedAt > start && $0.changedAt <= end }
     }
 
     /// The pin on hole `index`, if it has been set.
@@ -331,13 +357,51 @@ final class Round {
 
     /// Strokes for every hole, as a snapshot for the watch.
     var strokesSnapshot: StrokesSnapshot {
-        StrokesSnapshot(roundID: id, version: strokesVersion, holes: holes.map(\.strokes))
+        StrokesSnapshot(roundID: id, version: strokesVersion, holes: holes.map(\.strokes),
+                        appliedWatchChange: watchChangeNumber)
     }
 
+    /// Makes a watch's stroke change on this round's holes. Returns false when it changes
+    /// nothing: the stroke is there already, or the stroke to change is gone.
+    @discardableResult
+    func apply(_ change: StrokeChange.Change) -> Bool {
+        switch change {
+        case .add(let stroke, let holeIndex):
+            guard holeIndex >= 0, !hasStroke(id: stroke.id) else { return false }
+            addStroke(stroke, toHoleIndex: holeIndex)
+            return true
+        case .setClub(let strokeID, let clubID):
+            guard let holeIndex = holeIndex(containing: strokeID),
+                  let strokeIndex = holes[holeIndex].strokes.firstIndex(where: { $0.id == strokeID }),
+                  holes[holeIndex].strokes[strokeIndex].clubID != clubID else { return false }
+            holes[holeIndex].strokes[strokeIndex].clubID = clubID
+            return true
+        }
+    }
+
+    /// Adds a stroke to a hole. One taken from a suggestion goes in the order it was hit (see
+    /// `suggestedStrokeIndex`); any other goes after the hole's other strokes.
     func addStroke(_ stroke: Stroke, toHoleIndex holeIndex: Int) {
         guard holeIndex >= 0, !hasStroke(id: stroke.id) else { return }
         ensureHole(holeIndex)
-        holes[min(holeIndex, holes.count - 1)].strokes.append(stroke)
+        let index = min(holeIndex, holes.count - 1)
+        if case .suggestion = stroke.origin, let hitAt = stroke.hitAt {
+            holes[index].strokes.insert(stroke, at: suggestedStrokeIndex(hitAt: hitAt, holeIndex: index))
+        } else {
+            holes[index].strokes.append(stroke)
+        }
+    }
+
+    /// Where in its hole a stroke taken from a suggestion hit at `hitAt` goes: before the first
+    /// stroke taken from a later suggestion, or after the hole's other strokes. So a chip the
+    /// watch did not ask about, taken on the phone later, lands before the putts the watch added.
+    /// Strokes placed by hand have no say: their times are only the nearest GPS fix.
+    func suggestedStrokeIndex(hitAt: Date, holeIndex: Int) -> Int {
+        let strokes = hole(at: holeIndex).strokes
+        return strokes.firstIndex { stroke in
+            guard case .suggestion = stroke.origin, let other = stroke.hitAt else { return false }
+            return other > hitAt
+        } ?? strokes.count
     }
 
     func hasStroke(id: UUID) -> Bool {

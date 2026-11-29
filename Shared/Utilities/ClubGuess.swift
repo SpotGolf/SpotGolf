@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 /// Guesses the club for a stroke from where it is. See plans/2026-10-11-club-selection.md.
@@ -22,5 +23,16 @@ enum ClubGuess {
             let gapA = abs(a.distance - yards), gapB = abs(b.distance - yards)
             return gapA != gapB ? gapA < gapB : a.distance > b.distance
         }!.club
+    }
+
+    /// The club guessed for a stroke at `coordinate`, as stroke `strokeIndex` of the hole: the
+    /// putter on the green, otherwise by the yards to the pin or the green's center.
+    static func club(in bag: GolfBag, round: Round, holeIndex: Int, strokeIndex: Int,
+                     at coordinate: CLLocationCoordinate2D) -> Club? {
+        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        return club(in: bag,
+                    yardsToTarget: DistanceCalculator.yardsToPin(round, holeIndex: holeIndex, from: location),
+                    isOnGreen: round.isOnGreen(coordinate, holeIndex: holeIndex),
+                    isTeeShot: strokeIndex == 0)
     }
 }

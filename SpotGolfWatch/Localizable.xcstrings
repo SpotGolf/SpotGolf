@@ -102,6 +102,32 @@
     "Device motion stopped" : {
 
     },
+    "Did you hit a shot on hole %lld from about %lld yards away?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Did you hit a shot on hole %1$lld from about %2$lld yards away?"
+          }
+        }
+      }
+    },
+    "Did you hit a shot on hole %lld?" : {
+
+    },
+    "Did you putt on hole %lld from about %lld feet away?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Did you putt on hole %1$lld from about %2$lld feet away?"
+          }
+        }
+      }
+    },
+    "Did you putt on hole %lld?" : {
+
+    },
     "Done" : {
 
     },
@@ -121,6 +147,9 @@
 
     },
     "Front" : {
+
+    },
+    "Guessed club" : {
 
     },
     "Gyroscope" : {
@@ -179,6 +208,9 @@
 
     },
     "Next hole" : {
+
+    },
+    "No" : {
 
     },
     "No GPS fix" : {
@@ -364,7 +396,13 @@
     "Wedges" : {
 
     },
+    "Which club?" : {
+
+    },
     "Woods" : {
+
+    },
+    "Yes" : {
 
     },
     "You left the last green 5 minutes ago. The round ends by itself in 20 minutes." : {

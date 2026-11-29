@@ -42,6 +42,18 @@ final class WatchServices {
     @ObservationIgnored private var roundEndTimer: Timer?
     /// Keeps the workout, and so mirroring, running after a round ends until the phone has it all.
     @ObservationIgnored private let workoutEndWait: WorkoutEndWait
+    /// Asks the player to turn the active round's stroke suggestions into strokes.
+    @ObservationIgnored private var strokePrompter: StrokePrompter?
+    /// Checks the stroke pane's time while one is up.
+    @ObservationIgnored private var strokePaneTimer: Timer?
+    /// The app is on a lit screen, as far as it has been told.
+    @ObservationIgnored private var isScreenAwake = false
+    /// UI tests: ask about a shot and a putt on the first change of the playing hole.
+    @ObservationIgnored private let asksAboutStrokes: Bool
+    /// UI tests: the next change of the playing hole asks.
+    @ObservationIgnored private var asksAboutStrokesNext = false
+    /// UI tests: the standard bag, since no phone sends one.
+    @ObservationIgnored private let usesStandardBag: Bool
 
     // The last values acted on, so only changes are acted on. Swing detection starts off.
     @ObservationIgnored private var hasLaunched = false
@@ -54,6 +66,8 @@ final class WatchServices {
     private(set) var developerModeInRound = false
     /// The round screen shows the end round prompt while this is set.
     private(set) var asksToEndRound = false
+    /// The stroke question or the club pane the round screen shows, or nil.
+    private(set) var strokePane: StrokePrompter.Pane?
 
     init(options: LaunchOptions = .current) {
         container = Storage.container(for: options)
@@ -74,6 +88,8 @@ final class WatchServices {
         permissions = PermissionChecker(source: options.isUITesting
                                         ? GrantedPermissionSource() : SystemPermissionSource())
         showsWorkoutStatus = options.isUITesting
+        asksAboutStrokes = options.isUITesting && options.asksAboutStrokes
+        usesStandardBag = options.isUITesting
         roundStore = rounds
         // Each line carries the active round; `recordingInputsChanged` keeps it up to date
         Log.roundID = rounds.activeRound?.id
@@ -156,16 +172,22 @@ final class WatchServices {
             for location in locations {
                 self?.advanceHole(location)
                 self?.promptRoundEnd(location)
+                self?.promptStrokes(location)
                 if let self, let round = self.roundStore.activeRound {
                     self.contactMonitor.update(location: location, round: round)
                 }
             }
         }
+        // Recorded first, so the stream has each swing and contact when the prompter looks for strokes
         swingDetector.onSwing = { [weak self] swing in
             sync.record(swing)
+            self?.strokePrompter?.swing(swing)
             self?.puttCapture.record(event: "swing", value: Double(swing.peakG ?? 0), at: swing.timestamp)
         }
-        contactMonitor.onContact = { sync.record($0) }
+        contactMonitor.onContact = { [weak self] contact in
+            sync.record(contact)
+            self?.strokePrompter?.contact(contact)
+        }
         // Developer Mode records a segment for each of the monitor's sessions on a green
         contactMonitor.onSession = { [weak self] in self?.puttCapture.sessionChanged($0) }
         contactMonitor.onDetectorContact = { [weak self] in self?.puttCapture.detectorContact($0) }
@@ -211,6 +233,7 @@ final class WatchServices {
                 self.recordedPlayingHole = hole
                 if let hole { self.puttCapture.record(event: "playingHole", value: Double(hole)) }
             }
+            self.askAboutStrokesForUITest()
         }
         workoutManager.addRunningListener { [weak self] _ in self?.recordingInputsChanged() }
         // A round already active at launch, after a crash or a relaunch by watchOS
@@ -222,6 +245,8 @@ final class WatchServices {
     private func applyRoundSettings(_ settings: RoundSettingsMessage) {
         guard let round = roundStore.activeRound, round.id == settings.roundID else { return }
         contactMonitor.zoneMargin = settings.greenZone
+        strokePrompter?.zoneMargin = settings.greenZone
+        strokePrompter?.timeout = settings.questionTimeout
         guard settings.developerMode != developerModeInRound else { return }
         developerModeInRound = settings.developerMode
         if settings.developerMode {
@@ -241,7 +266,8 @@ final class WatchServices {
               let next = holeAdvancer.advance(location: location, courseSelection: round.courseSelection,
                                               holeIndex: round.playingHoleIndex) else { return }
         Log.rounds.notice("Round \(round.id): the player walked to hole \(round.holeNumber(at: next))")
-        roundStore.setPlayingHole(next)
+        // The fix's time, since shots and putts are placed by the times of the fixes
+        roundStore.setPlayingHole(next, at: location.timestamp)
     }
 
     /// How often the end round prompt's waits are checked without fixes.
@@ -294,6 +320,135 @@ final class WatchServices {
         }
         asksToEndRound = false
         roundEndPrompter?.keepPlaying()
+    }
+
+    // MARK: - Stroke prompts
+
+    /// How often the stroke pane's time is checked while one is up.
+    static let strokePaneCheckInterval: TimeInterval = 1
+
+    /// The player's bag as the phone last sent it, for the club guess and the club pane.
+    private var strokeBag: GolfBag {
+        usesStandardBag ? .standard : WatchSync.bag
+    }
+
+    /// What the watch has recorded of the round, for `StrokeFinder`.
+    private func recording(of round: Round) -> StrokePrompter.Recording {
+        StrokePrompter.Recording(points: streamStore.points(for: round.id), swings: streamStore.swings(for: round.id),
+                                 contacts: streamStore.contacts(for: round.id), events: streamStore.events(for: round.id))
+    }
+
+    /// Asks about the shots and putts the player has walked away from, with a wrist tap. Runs
+    /// here like `advanceHole`, so it works while no view is on screen.
+    /// See plans/2026-11-19-watch-stroke-prompts.md.
+    private func promptStrokes(_ location: CLLocation) {
+        guard let round = roundStore.activeRound, strokePrompter != nil else { return }
+        let tapsWrist = strokePrompter?.fix(location, now: Date(), round: round) { self.recording(of: round) } ?? false
+        strokePaneChanged(tapsWrist: tapsWrist)
+    }
+
+    /// The app came onto a lit screen, or left it. A look at the watch at a shot's or a putt's
+    /// spot asks about it, and a pane's time counts only while the screen is lit.
+    func screenChanged(isAwake: Bool) {
+        guard isAwake != isScreenAwake else { return }
+        isScreenAwake = isAwake
+        guard let round = roundStore.activeRound, strokePrompter != nil else { return }
+        if isAwake {
+            strokePrompter?.screenWoke(now: Date(), round: round) { self.recording(of: round) }
+        } else {
+            strokePrompter?.screenSlept(now: Date())
+        }
+        strokePaneChanged()
+    }
+
+    /// Yes or No on the stroke question. Yes adds the stroke at once.
+    func answerStrokeQuestion(yes: Bool) {
+        sensors.tapped()
+        guard let round = roundStore.activeRound else { return }
+        if yes {
+            if let added = strokePrompter?.yes(now: Date(), round: round, bag: strokeBag) {
+                Log.rounds.notice("Round \(round.id): the player confirmed a stroke on hole \(round.holeNumber(at: added.holeIndex))")
+                watchSync.addStroke(added.stroke, holeIndex: added.holeIndex)
+            }
+        } else {
+            Log.rounds.notice("Round \(round.id): the player answered No to a stroke question")
+            strokePrompter?.no(now: Date())
+        }
+        strokePaneChanged()
+    }
+
+    /// A club picked on the club pane, for the stroke just added.
+    func pickStrokeClub(_ club: Club) {
+        sensors.tapped()
+        if let change = strokePrompter?.pickClub(club, now: Date()) {
+            watchSync.setStrokeClub(strokeID: change.strokeID, club: change.club)
+        }
+        strokePaneChanged()
+    }
+
+    private func checkStrokePane() {
+        guard strokePrompter?.check(now: Date()) == true else { return }
+        if let round = roundStore.activeRound {
+            Log.rounds.notice("Round \(round.id): a stroke pane closed with no tap")
+        }
+        strokePaneChanged()
+    }
+
+    /// Shows what the prompter has on its pane, taps the wrist when it asks, and checks the
+    /// pane's time while one is up.
+    private func strokePaneChanged(tapsWrist: Bool = false) {
+        let pane = strokePrompter?.pane
+        if tapsWrist {
+            sensors.play(.notification)
+        }
+        if pane != strokePane {
+            if case .question(let question) = pane, let round = roundStore.activeRound {
+                Log.rounds.notice("Round \(round.id) asking about a \(question.candidate.isPutt ? "putt" : "shot") on hole \(question.holeNumber), wrist tap: \(tapsWrist)")
+            }
+            strokePane = pane
+        }
+        if pane == nil {
+            strokePaneTimer?.invalidate()
+            strokePaneTimer = nil
+        } else if strokePaneTimer == nil {
+            strokePaneTimer = Timer.scheduledTimer(withTimeInterval: Self.strokePaneCheckInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.checkStrokePane() }
+            }
+        }
+    }
+
+    /// A new prompter for the round that just became active. It asks about nothing hit before
+    /// now: its answers are not saved, so after a relaunch the round's earlier suggestions would
+    /// all be asked about again.
+    private func startStrokePrompter(for round: Round) {
+        var prompter = StrokePrompter(since: Date())
+        prompter.timeout = WatchSync.questionTimeout
+        prompter.zoneMargin = WatchSync.greenZone
+        if isScreenAwake {
+            prompter.screenWoke(now: Date(), round: round) { StrokePrompter.Recording() }
+        }
+        strokePrompter = prompter
+        asksAboutStrokesNext = asksAboutStrokes
+        strokePaneChanged()
+    }
+
+    /// UI tests: asks about a shot and then a putt on the first hole, once, when the playing
+    /// hole first changes. A test's tap on an arrow then stands for walking away from them, with
+    /// no GPS: the simulator's first fixes can be from wherever the last test left it.
+    private func askAboutStrokesForUITest() {
+        guard asksAboutStrokesNext, let round = roundStore.activeRound, !round.playingHoleChanges.isEmpty else { return }
+        asksAboutStrokesNext = false
+        let now = Date()
+        let spot = CLLocationCoordinate2D(latitude: 0, longitude: 0)
+        let shot = StrokeSuggestion(timestamp: now.addingTimeInterval(-60), kind: .swing(peakG: 20), coordinate: spot)
+        let putt = StrokeSuggestion(timestamp: now.addingTimeInterval(-30), kind: .contact(score: 5), coordinate: spot)
+        strokePrompter?.ask([shot, putt].map { StrokePrompter.Candidate(suggestion: $0, holeIndex: 0) }, now: now, round: round)
+        strokePaneChanged()
+    }
+
+    private func stopStrokePrompter() {
+        strokePrompter = nil
+        strokePaneChanged()
     }
 
     /// How long a workout launched by the phone waits for its round. The phone keeps sending
@@ -370,6 +525,7 @@ final class WatchServices {
             workoutManager.start()
             roundEndPrompter = RoundEndPrompter(courseSelection: round.courseSelection, lastHoleIndex: round.lastHoleIndex)
             asksToEndRound = false
+            startStrokePrompter(for: round)
             roundEndTimer?.invalidate()
             roundEndTimer = Timer.scheduledTimer(withTimeInterval: Self.roundEndCheckInterval, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.checkRoundEnd() }
@@ -382,6 +538,7 @@ final class WatchServices {
             asksToEndRound = false
             roundEndTimer?.invalidate()
             roundEndTimer = nil
+            stopStrokePrompter()
             let capturedRound = puttCapture.captureRoundID
             contactMonitor.afterPending { [weak self] in self?.puttCapture.roundEnded(roundID: capturedRound) }
             locationManager.stopUpdating()

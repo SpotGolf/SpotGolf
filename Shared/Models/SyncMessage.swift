@@ -30,6 +30,9 @@ enum SyncMessage: Codable, Equatable {
     case puttSession(PuttSessionNotice)
     /// Phone → watch, queued: send the log written so far, for "Share logs…".
     case sendLog
+    /// Watch → phone, sent and queued: the stroke changes the player made on the watch. The
+    /// phone replies with its strokes.
+    case strokeChanges(StrokeChanges)
 }
 
 /// Phone → watch. The watch replies `StartRoundAck` once the round is active,
@@ -50,11 +53,17 @@ struct StartRound: Codable, Equatable {
     let developerMode: Bool
     /// The phone's Green Zone setting: meters from the green's edge the watch listens for contacts in.
     let greenZone: Double
+    /// The phone's Watch question timeout setting: seconds a stroke question stays up with no tap.
+    let questionTimeout: TimeInterval
+    /// The player's bag, for the watch's club pane and club guess.
+    let bag: [BagClub]
 
     init(roundID: UUID, date: Date, course: Data,
          pins: [PinLocation?], strokes: StrokesSnapshot, streamBase: Int, version: String,
          developerMode: Bool = false,
-         greenZone: Double = HoleShape.chipZoneMargin) {
+         greenZone: Double = HoleShape.chipZoneMargin,
+         questionTimeout: TimeInterval = RoundSettingsMessage.defaultQuestionTimeout,
+         bag: [BagClub] = []) {
         self.roundID = roundID
         self.date = date
         self.course = course
@@ -64,6 +73,14 @@ struct StartRound: Codable, Equatable {
         self.version = version
         self.developerMode = developerMode
         self.greenZone = greenZone
+        self.questionTimeout = questionTimeout
+        self.bag = bag
+    }
+
+    /// The settings the round starts with.
+    var settings: RoundSettingsMessage {
+        RoundSettingsMessage(roundID: roundID, developerMode: developerMode, greenZone: greenZone,
+                             questionTimeout: questionTimeout, bag: bag)
     }
 }
 
@@ -81,6 +98,9 @@ extension StartRound {
         version = try values.decodeIfPresent(String.self, forKey: .version) ?? ""
         developerMode = try values.decodeIfPresent(Bool.self, forKey: .developerMode) ?? false
         greenZone = try values.decodeIfPresent(Double.self, forKey: .greenZone) ?? HoleShape.chipZoneMargin
+        questionTimeout = try values.decodeIfPresent(TimeInterval.self, forKey: .questionTimeout)
+            ?? RoundSettingsMessage.defaultQuestionTimeout
+        bag = try values.decodeIfPresent([BagClub].self, forKey: .bag) ?? []
     }
 }
 
@@ -207,16 +227,93 @@ struct StrokesSnapshot: Codable, Equatable {
     let version: Int
     /// Strokes per hole index.
     let holes: [[Stroke]]
+    /// The number of the watch's last stroke change the phone has applied, or 0 before any. The
+    /// watch stops keeping its changes up to it.
+    let appliedWatchChange: Int
+
+    init(roundID: UUID, version: Int, holes: [[Stroke]], appliedWatchChange: Int = 0) {
+        self.roundID = roundID
+        self.version = version
+        self.holes = holes
+        self.appliedWatchChange = appliedWatchChange
+    }
+}
+
+extension StrokesSnapshot {
+    /// A snapshot from before the watch changed strokes has applied none.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        roundID = try values.decode(UUID.self, forKey: .roundID)
+        version = try values.decode(Int.self, forKey: .version)
+        holes = try values.decode([[Stroke]].self, forKey: .holes)
+        appliedWatchChange = try values.decodeIfPresent(Int.self, forKey: .appliedWatchChange) ?? 0
+    }
 }
 
 /// The phone's settings the watch follows during a round. Sent with the round start, again
 /// each time the round is opened on the phone, and in the context, so a change made mid-round
 /// reaches the watch without a new round.
 struct RoundSettingsMessage: Codable, Equatable {
+    /// The default for the phone's Watch question timeout setting, in seconds.
+    static let defaultQuestionTimeout: TimeInterval = 10
+
     let roundID: UUID
     let developerMode: Bool
     /// Meters from the green's edge the watch listens for contacts in.
     let greenZone: Double
+    /// Seconds a stroke question, or its club pane, stays up on the watch with no tap.
+    let questionTimeout: TimeInterval
+    /// The player's bag, for the watch's club pane and club guess. The watch has no bag of its own.
+    let bag: [BagClub]
+
+    init(roundID: UUID, developerMode: Bool, greenZone: Double,
+         questionTimeout: TimeInterval = RoundSettingsMessage.defaultQuestionTimeout, bag: [BagClub] = []) {
+        self.roundID = roundID
+        self.developerMode = developerMode
+        self.greenZone = greenZone
+        self.questionTimeout = questionTimeout
+        self.bag = bag
+    }
+}
+
+extension RoundSettingsMessage {
+    /// Settings from before the watch asked about strokes have the default timeout and no bag.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        roundID = try values.decode(UUID.self, forKey: .roundID)
+        developerMode = try values.decode(Bool.self, forKey: .developerMode)
+        greenZone = try values.decode(Double.self, forKey: .greenZone)
+        questionTimeout = try values.decodeIfPresent(TimeInterval.self, forKey: .questionTimeout)
+            ?? Self.defaultQuestionTimeout
+        bag = try values.decodeIfPresent([BagClub].self, forKey: .bag) ?? []
+    }
+}
+
+/// A club in the player's bag as the phone sends it to the watch.
+struct BagClub: Codable, Equatable {
+    /// `Club.id`.
+    let clubID: String
+    /// How far the player hits it, in yards. Nil for the putter.
+    let distance: Int?
+}
+
+extension GolfBag {
+    /// The bag the phone sent. IDs that are not clubs are dropped.
+    init(_ sent: [BagClub]) {
+        var distances: [Club: Int] = [:]
+        var clubs: [Club] = []
+        for entry in sent {
+            guard let club = Club.named(entry.clubID) else { continue }
+            clubs.append(club)
+            distances[club] = entry.distance
+        }
+        self.init(clubs: clubs, distances: distances)
+    }
+
+    /// The bag as it is sent to the watch.
+    var sent: [BagClub] {
+        clubs.map { BagClub(clubID: $0.id, distance: distance(of: $0)) }
+    }
 }
 
 /// The hole each device shows is its own and is never sent: see `Round.displayHole` and
@@ -264,6 +361,7 @@ extension SyncMessage {
         case .phoneSettings: "phoneSettings"
         case .puttSession: "puttSession"
         case .sendLog: "sendLog"
+        case .strokeChanges: "strokeChanges"
         }
     }
 }

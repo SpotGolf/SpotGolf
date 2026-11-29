@@ -12,6 +12,8 @@ enum SettingsKey {
     /// Meters from the green's edge that count as on the green: where putts and chips are
     /// suggested and the watch listens for contacts.
     static let greenZone = "greenZone"
+    /// How long a stroke question stays up on the watch with no tap, in seconds.
+    static let watchQuestionTimeout = "watchQuestionTimeout"
     /// Whose scores the Caddie's shot pattern comes from, a `MissAngle.Source` raw value.
     static let caddieSkill = "caddieSkill"
     /// How the round map draws the ground, a `MapStyleChoice` raw value.
@@ -34,7 +36,8 @@ enum SettingsKey {
     static let puttSharingCellular = "puttSharingCellular"
 
     static var defaults: [String: Any] {
-        [stationaryThreshold: 30.0, greenZone: HoleShape.chipZoneMargin, sharePins: true,
+        [stationaryThreshold: 30.0, greenZone: HoleShape.chipZoneMargin,
+         watchQuestionTimeout: RoundSettingsMessage.defaultQuestionTimeout, sharePins: true,
          developerMode: false, mapStyle: MapStyleChoice.standard.rawValue, bagSeeded: false, iCloudSync: true]
     }
 

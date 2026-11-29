@@ -106,6 +106,52 @@ final class DistanceCalculatorTests: XCTestCase {
         XCTAssertEqual(formatted, "0 yds")
     }
 
+    // MARK: - Yards to the pin
+
+    func testYardsToPinIsToTheCenterWithoutAPin() {
+        let round = Round(courseSelection: PathCourse.selection)
+        // Hole 1's green is 300 m north of its tee
+        let tee = PathCourse.coordinate(north: 0, east: 0)
+        let location = CLLocation(latitude: tee.lat, longitude: tee.lon)
+
+        let yards = DistanceCalculator.yardsToPin(round, holeIndex: 0, from: location)
+
+        XCTAssertEqual(Double(yards ?? 0), 300 * 1.09361, accuracy: 2)
+    }
+
+    func testYardsToPinGoesToThePin() {
+        var round = Round(courseSelection: PathCourse.selection)
+        let pin = PathCourse.coordinate(north: 310, east: 0)
+        round.setPin(pin.clLocation.coordinate, onHole: 0, at: round.date)
+        let tee = PathCourse.coordinate(north: 0, east: 0)
+
+        let yards = DistanceCalculator.yardsToPin(round, holeIndex: 0, from: CLLocation(latitude: tee.lat, longitude: tee.lon))
+
+        XCTAssertEqual(Double(yards ?? 0), 310 * 1.09361, accuracy: 2)
+    }
+
+    func testYardsToPinIsNilWithoutALocationOrGreen() {
+        let pathRound = Round(courseSelection: PathCourse.selection)
+        XCTAssertNil(DistanceCalculator.yardsToPin(pathRound, holeIndex: 0, from: nil))
+
+        let noGreens = Round(courseSelection: .test)
+        let location = CLLocation(latitude: 39.0, longitude: -105.0)
+        XCTAssertNil(DistanceCalculator.yardsToPin(noGreens, holeIndex: 0, from: location))
+    }
+
+    func testFeetToPinGoesToThePinOrTheCenter() {
+        var round = Round(courseSelection: PathCourse.selection)
+        // 10 m south of the center of hole 1's green
+        let spot = PathCourse.coordinate(north: 290, east: 0).clLocation
+
+        XCTAssertEqual(DistanceCalculator.feetToPin(round, holeIndex: 0, from: spot) ?? 0, 10 * 3.28084, accuracy: 0.5)
+
+        round.setPin(PathCourse.coordinate(north: 305, east: 0).clLocation.coordinate, onHole: 0, at: round.date)
+        XCTAssertEqual(DistanceCalculator.feetToPin(round, holeIndex: 0, from: spot) ?? 0, 15 * 3.28084, accuracy: 0.5)
+
+        XCTAssertNil(DistanceCalculator.feetToPin(Round(courseSelection: .test), holeIndex: 0, from: spot))
+    }
+
     // MARK: - Green distances
 
     func testDistancesToGreen() {

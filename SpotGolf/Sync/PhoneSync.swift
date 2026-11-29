@@ -64,6 +64,10 @@ final class PhoneSync {
     @ObservationIgnored var onPuttSession: ((PuttSessionNotice) -> Void)?
     /// The Green Zone setting in meters, sent with each round start.
     @ObservationIgnored var greenZone: () -> Double = { HoleShape.chipZoneMargin }
+    /// The Watch question timeout setting in seconds, sent with each round start.
+    @ObservationIgnored var questionTimeout: () -> TimeInterval = { RoundSettingsMessage.defaultQuestionTimeout }
+    /// The bag club guesses go by, sent with each round start for the watch's club pane.
+    @ObservationIgnored var bag: () -> GolfBag = { GolfBag(clubs: []) }
     private var startTimers: [UUID: Timer] = [:]
     private var retryTimers: [UUID: Timer] = [:]
 
@@ -98,7 +102,7 @@ final class PhoneSync {
     /// The settings the watch follows, as they stand now.
     private func roundSettings(for round: Round) -> RoundSettingsMessage {
         RoundSettingsMessage(roundID: round.id, developerMode: developerMode(),
-                             greenZone: greenZone())
+                             greenZone: greenZone(), questionTimeout: questionTimeout(), bag: bag().sent)
     }
 
     /// Sends the active round's settings to the watch, so a change made on the phone mid-round
@@ -216,7 +220,9 @@ final class PhoneSync {
                                streamBase: receiver.have(for: round.id),
                                version: version,
                                developerMode: developerMode(),
-                               greenZone: greenZone())
+                               greenZone: greenZone(),
+                               questionTimeout: questionTimeout(),
+                               bag: bag().sent)
         sync.send(.startRound(start), reply: { [weak self] reply in
             switch reply {
             case .startRoundAck(let ack): self?.started(ack.roundID)
@@ -422,9 +428,31 @@ final class PhoneSync {
         case .puttSession(let notice):
             onPuttSession?(notice)
             return nil
+        case .strokeChanges(let changes):
+            return receiveStrokeChanges(changes)
         case .startRound, .cancelRound, .roundDeleted, .endRequest, .streamAck, .strokes, .settings, .chunk, .phoneSettings, .sendLog:
             return nil
         }
+    }
+
+    /// Applies the stroke changes the player made on the watch, and replies with the phone's
+    /// strokes, which say how far it has applied them. The hole the phone shows stays as it is.
+    private func receiveStrokeChanges(_ changes: StrokeChanges) -> SyncMessage? {
+        guard let round = rounds.round(changes.roundID) else {
+            Log.rounds.error("Watch changed strokes of unknown round \(changes.roundID)")
+            return nil
+        }
+        let version = round.strokesVersion
+        let isNew = rounds.applyWatchChanges(changes.changes, roundID: changes.roundID)
+        if isNew {
+            Log.rounds.notice("Round \(round.id): applied the watch's stroke changes up to \(round.watchChangeNumber)")
+        }
+        // A change to a stroke sends the strokes by itself. One that changed nothing, such as a
+        // suggestion already taken on the phone, must still be heard as applied
+        if isNew, round.strokesVersion == version {
+            snapshots.sendStrokes(round)
+        }
+        return .strokes(round.strokesSnapshot)
     }
 
     private func receiveEndRound(_ end: EndRound) {

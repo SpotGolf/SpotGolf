@@ -1,27 +1,9 @@
 import CoreLocation
 import CourseDataSwift
 
-/// The numbers shown for a hole: its par, the yards to its green, its hazards, and the round's score.
+/// The numbers shown for a hole: its par, its strokes, its hazards, and the round's score.
 /// Used by the phone's map header and its Live Activity.
 enum HoleOverview {
-    /// Yards from `location` to the hole's pin, or to the center of its green without one. Nil
-    /// without a green or location.
-    static func yardsToPin(_ round: Round, holeIndex: Int, from location: CLLocation?) -> Int? {
-        guard let target = round.targetCoordinate(holeIndex: holeIndex), let location else { return nil }
-        return Int(DistanceCalculator.yards(from: location, to: CLLocation(latitude: target.latitude, longitude: target.longitude)))
-    }
-
-    /// The club guessed for a stroke at `coordinate`, as stroke `strokeIndex` of the hole: the
-    /// putter on the green, otherwise by the yards to the pin or the green's center.
-    static func guessedClub(_ round: Round, holeIndex: Int, strokeIndex: Int, at coordinate: CLLocationCoordinate2D,
-                            bag: GolfBag) -> Club? {
-        let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        return ClubGuess.club(in: bag,
-                              yardsToTarget: yardsToPin(round, holeIndex: holeIndex, from: location),
-                              isOnGreen: round.isOnGreen(coordinate, holeIndex: holeIndex),
-                              isTeeShot: strokeIndex == 0)
-    }
-
     /// The watch's "Previous": yards from `location` to the hole's last stroke, so it shows how
     /// far the last shot went while walking to the ball. Without a location, the yards between the
     /// last two strokes, and 0 with fewer.

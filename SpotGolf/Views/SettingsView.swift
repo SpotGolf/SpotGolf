@@ -13,6 +13,7 @@ struct SettingsView: View {
 
     @AppStorage(SettingsKey.stationaryThreshold) private var stationaryThreshold: TimeInterval = 30
     @AppStorage(SettingsKey.greenZone) private var greenZone: Double = HoleShape.chipZoneMargin
+    @AppStorage(SettingsKey.watchQuestionTimeout) private var watchQuestionTimeout: TimeInterval = RoundSettingsMessage.defaultQuestionTimeout
     @AppStorage(SettingsKey.sharePins) private var sharePins = true
     @AppStorage(SettingsKey.developerMode) private var developerMode = false
     @AppStorage(SettingsKey.iCloudSync) private var iCloudSync = true
@@ -34,6 +35,7 @@ struct SettingsView: View {
 
     private let thresholdOptions = stride(from: 10, through: 120, by: 5).map { $0 }
     private let zoneOptions = stride(from: 5, through: 50, by: 5).map { $0 }
+    private let questionTimeoutOptions = [5, 10, 15, 20, 30]
 
     private var iCloudFooter: String {
         let footer = String(localized: "Saves your rounds, clubs and settings to your iCloud account, and keeps them the same on every iPhone signed in to it. Turning it off keeps them on this iPhone only; what is already in iCloud stays there.")
@@ -57,10 +59,16 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("GreenZone")
+                Picker("Watch Question Timeout", selection: $watchQuestionTimeout) {
+                    ForEach(questionTimeoutOptions, id: \.self) { seconds in
+                        Text("\(seconds)s").tag(TimeInterval(seconds))
+                    }
+                }
+                .accessibilityIdentifier("WatchQuestionTimeout")
             } header: {
                 Text("Stroke Suggestions")
             } footer: {
-                Text("How long you must stand still on or near the green, with no swing, before a chip or putt is suggested, and how far from the green's edge still counts as on it. The watch listens for putts in the same zone; a change reaches it when you open the round.")
+                Text("How long you must stand still on or near the green, with no swing, before a chip or putt is suggested, and how far from the green's edge still counts as on it. The watch listens for putts in the same zone, and asks about each shot and putt it finds: a question you do not answer closes after the timeout. A change reaches the watch when you open the round.")
             }
             Section {
                 NavigationLink {

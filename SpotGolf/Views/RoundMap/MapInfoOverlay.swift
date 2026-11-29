@@ -28,7 +28,7 @@ struct MapInfoOverlay: View {
     private var pinCaption: Bool { round.hasKnownPin(holeIndex: shownHoleIndex) }
 
     private var keyInformation: some View {
-        let yards = HoleOverview.yardsToPin(round, holeIndex: shownHoleIndex, from: location)
+        let yards = DistanceCalculator.yardsToPin(round, holeIndex: shownHoleIndex, from: location)
         let feet = HoleOverview.feetToGreenCenter(round, holeIndex: shownHoleIndex, from: location)
         return VStack(spacing: 8) {
             InformationBox(value: yards.map(String.init) ?? "—",
@@ -46,7 +46,7 @@ struct MapInfoOverlay: View {
     /// underneath. On the left, opposite the hole's key information.
     private var targetInformation: some View {
         let targetLocation = target.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) }
-        let toGreen = HoleOverview.yardsToPin(round, holeIndex: shownHoleIndex, from: targetLocation)
+        let toGreen = DistanceCalculator.yardsToPin(round, holeIndex: shownHoleIndex, from: targetLocation)
         let toTarget = targetLocation.flatMap { target in
             location.map { Int(DistanceCalculator.yards(from: $0, to: target)) }
         }

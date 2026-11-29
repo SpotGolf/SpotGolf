@@ -122,12 +122,15 @@ final class CloudSyncTests: XCTestCase {
     }
 
     private func settingsRecord(greenZone: Double, clubs: [SyncedSettings.Club], changedAt: Date,
-                                version: Int = CloudSync.settingsVersion) throws -> CKRecord {
+                                version: Int = CloudSync.settingsVersion, watchQuestionTimeout: Double? = nil) throws -> CKRecord {
         let record = CKRecord(recordType: CloudSync.settingsType, recordID: CloudSync.settingsRecordID)
         record["formatVersion"] = version
         record["changedAt"] = changedAt
         record["stationaryThreshold"] = 45.0
         record["greenZone"] = greenZone
+        if let watchQuestionTimeout {
+            record["watchQuestionTimeout"] = watchQuestionTimeout
+        }
         record["sharePins"] = 0
         record["clubs"] = try JSONEncoder().encode(clubs)
         return record
@@ -324,6 +327,35 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertTrue(engine.saves.contains(CloudSync.settingsRecordID))
         let record = try XCTUnwrap(sync.record(for: CloudSync.settingsRecordID))
         XCTAssertEqual(CloudSync.settings(from: record), SyncedSettings(defaults: defaults, bag: bag))
+    }
+
+    func testTheWatchQuestionTimeoutIsSavedToICloudAndTakenFromIt() async throws {
+        defaults.set(20.0, forKey: SettingsKey.watchQuestionTimeout)
+        await start()
+        let saved = try XCTUnwrap(sync.record(for: CloudSync.settingsRecordID))
+        XCTAssertEqual(saved["watchQuestionTimeout"] as? Double, 20)
+        XCTAssertEqual(CloudSync.settings(from: saved)?.watchQuestionTimeout, 20)
+
+        sync.fetched(modifications: [try settingsRecord(greenZone: 15, clubs: [], changedAt: Date().addingTimeInterval(60),
+                                                        watchQuestionTimeout: 30)], deletions: [])
+        XCTAssertEqual(defaults.double(forKey: SettingsKey.watchQuestionTimeout), 30)
+    }
+
+    func testSettingsInICloudFromBeforeTheTimeoutHaveTheDefault() async throws {
+        defaults.set(20.0, forKey: SettingsKey.watchQuestionTimeout)
+
+        await start(with: [try settingsRecord(greenZone: 15, clubs: [], changedAt: Date().addingTimeInterval(60))])
+
+        XCTAssertEqual(defaults.double(forKey: SettingsKey.watchQuestionTimeout), RoundSettingsMessage.defaultQuestionTimeout)
+    }
+
+    func testSyncedSettingsSavedBeforeTheTimeoutStillDecode() throws {
+        let json = #"{"stationaryThreshold": 45, "greenZone": 15, "sharePins": true, "clubs": []}"#
+
+        let settings = try JSONDecoder().decode(SyncedSettings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(settings, SyncedSettings(stationaryThreshold: 45, greenZone: 15, sharePins: true, clubs: []))
+        XCTAssertEqual(settings.watchQuestionTimeout, RoundSettingsMessage.defaultQuestionTimeout)
     }
 
     func testANewPhoneTakesTheSettingsInICloud() async throws {

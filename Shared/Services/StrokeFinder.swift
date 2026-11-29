@@ -2,7 +2,7 @@ import Foundation
 import CoreLocation
 import CourseDataSwift
 
-/// Phone: the one place that works out where the player probably hit the ball, with any club.
+/// The one place that works out where the player probably hit the ball, with any club.
 ///
 /// Golf is linear: the player walks from one ball to the next. On the wrist a full swing is
 /// unmistakable: every recorded shot measured 13 g or more, while waiting, walking and handling
@@ -112,10 +112,14 @@ enum StrokeFinder {
     ///
     /// A full swing on the green is never offered: it is a knock or a shake, so the green has
     /// only putts and stops.
+    ///
+    /// At most `limit` are offered. The watch, which finds the suggestions that are strokes
+    /// already too, asks for them all.
     static func suggestions(on hole: HoleShape, previous: HoleShape? = nil, next: HoleShape? = nil,
                             points: [TrackPoint], swings: [StrokeSuggestion],
                             contacts: [ContactEvent] = [], events: [StreamEvent] = [], minStop: TimeInterval,
                             zoneMargin: CLLocationDistance = chipZoneMargin, hidden: Set<UUID> = [],
+                            limit: Int = maxPerHole,
                             isOnHole: (_ stop: (start: Date, end: Date)) -> Bool = { _ in true }) -> [StrokeSuggestion] {
         /// A swing in the stop it was made in.
         struct Placed {
@@ -193,11 +197,13 @@ enum StrokeFinder {
         var fullSwings: [StrokeSuggestion] = []
         var atOneSpot: [Placed] = []
         func finishShot() {
-            guard let first = atOneSpot.first, let shot = atOneSpot.max(by: { $0.peakG < $1.peakG }) else { return }
+            guard let first = atOneSpot.first, let last = atOneSpot.last,
+                  let shot = atOneSpot.max(by: { $0.peakG < $1.peakG }) else { return }
             fullSwings.append(StrokeSuggestion(
                 timestamp: shot.swing.timestamp, kind: shot.swing.kind,
                 coordinate: CLLocationCoordinate2D(latitude: shot.spot.lat, longitude: shot.spot.lon),
-                id: StrokeSuggestion.id(at: first.swing.timestamp)))
+                id: StrokeSuggestion.id(at: first.swing.timestamp),
+                latestSwingAt: last.swing.timestamp))
             atOneSpot = []
         }
         // Gated: a full swing after a putt in the same stop is a knock or a shake
@@ -265,7 +271,7 @@ enum StrokeFinder {
         let shownFullSwings = fullSwings.filter { !hidden.contains($0.id) }
         let shownShortGame = shortGame.filter { !hidden.contains($0.id) }
             .sorted { $0.timestamp < $1.timestamp }
-            .prefix(max(0, maxPerHole - shownFullSwings.count))
+            .prefix(max(0, limit - shownFullSwings.count))
         return (shownFullSwings + shownShortGame).sorted { $0.timestamp < $1.timestamp }
     }
 

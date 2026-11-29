@@ -46,7 +46,18 @@ final class SuggestedStrokeTests: XCTestCase {
         XCTAssertEqual(store.round(id)?.takenSuggestionIDs, [back.id])
     }
 
-    func testSuggestionHitBeforeAStrokeStillGoesLast() {
+    func testSuggestionHitBeforeAStrokeFromALaterSuggestionGoesBeforeIt() {
+        let id = store.startRound(date: StreamFixtures.start, courseSelection: PathCourse.selection).id
+        let tee = store.addSuggestedStroke(suggestion(north: 0, second: 10), holeIndex: 0, roundID: id, bag: .standard)
+        let putt = store.addSuggestedStroke(suggestion(north: 295, second: 400), holeIndex: 0, roundID: id, bag: .standard)
+
+        // The chip the watch did not ask about, taken on the phone after the putt
+        let chip = store.addSuggestedStroke(suggestion(north: 270, second: 300), holeIndex: 0, roundID: id, bag: .standard)
+
+        XCTAssertEqual(store.round(id)?.hole(at: 0).strokes.map(\.id), [tee, chip, putt].compactMap { $0?.id })
+    }
+
+    func testSuggestionHitBeforeAStrokePlacedByHandStillGoesLast() {
         let id = store.startRound(date: StreamFixtures.start, courseSelection: PathCourse.selection).id
         var later = stroke(north: 200)
         later.hitAt = StreamFixtures.start.addingTimeInterval(200)
@@ -54,7 +65,7 @@ final class SuggestedStrokeTests: XCTestCase {
 
         let added = store.addSuggestedStroke(suggestion(north: 100, second: 100), holeIndex: 0, roundID: id, bag: .standard)
 
-        // Taken out of order: the spot sheet's selector puts it right
+        // A stroke placed by hand has only a guessed time: the spot sheet's selector puts it right
         XCTAssertEqual(store.round(id)?.hole(at: 0).strokes.map(\.id), [later.id] + [added?.id].compactMap { $0 })
     }
 

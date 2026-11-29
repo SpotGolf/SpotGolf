@@ -87,6 +87,75 @@ final class SyncCodecTests: XCTestCase {
         XCTAssertEqual(SyncCodec.message(in: try SyncCodec.payload(ack)), ack)
     }
 
+    func testStrokeChangesRoundTrip() throws {
+        let stroke = Stroke(coordinate: .init(latitude: 39.9, longitude: -105.1), club: Club.named("5i"),
+                            origin: .suggestion(id: UUID()), hitAt: Date(timeIntervalSince1970: 1_700_000_000))
+        let message = SyncMessage.strokeChanges(StrokeChanges(roundID: roundID, changes: [
+            StrokeChange(number: 1, change: .add(stroke: stroke, holeIndex: 3)),
+            StrokeChange(number: 2, change: .setClub(strokeID: stroke.id, clubID: "7i")),
+        ]))
+
+        XCTAssertEqual(SyncCodec.message(in: try SyncCodec.payload(message)), message)
+    }
+
+    func testStrokesFromBeforeTheWatchChangedStrokesHaveAppliedNone() throws {
+        let strokes = StrokesSnapshot(roundID: roundID, version: 4, holes: [[]], appliedWatchChange: 3)
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: try SyncCodec.encode(.strokes(strokes)), format: nil) as? [String: Any])
+        var inner = try XCTUnwrap((plist["strokes"] as? [String: Any])?["_0"] as? [String: Any])
+        inner.removeValue(forKey: "appliedWatchChange")
+        plist["strokes"] = ["_0": inner]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+
+        guard case .strokes(let decoded) = try SyncCodec.decode(data) else { return XCTFail("Not strokes") }
+        XCTAssertEqual(decoded.appliedWatchChange, 0)
+        XCTAssertEqual(decoded.version, 4)
+        XCTAssertEqual(SyncCodec.message(in: try SyncCodec.payload(.strokes(strokes))), .strokes(strokes))
+    }
+
+    func testSettingsFromBeforeTheWatchAskedAboutStrokesHaveTheDefaultTimeoutAndNoBag() throws {
+        let settings = RoundSettingsMessage(roundID: roundID, developerMode: true, greenZone: 20, questionTimeout: 30,
+                                            bag: GolfBag(ids: ["dr", "pu"]).sent)
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: try SyncCodec.encode(.settings(settings)), format: nil) as? [String: Any])
+        var inner = try XCTUnwrap((plist["settings"] as? [String: Any])?["_0"] as? [String: Any])
+        inner.removeValue(forKey: "questionTimeout")
+        inner.removeValue(forKey: "bag")
+        plist["settings"] = ["_0": inner]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+
+        guard case .settings(let decoded) = try SyncCodec.decode(data) else { return XCTFail("Not settings") }
+        XCTAssertEqual(decoded, RoundSettingsMessage(roundID: roundID, developerMode: true, greenZone: 20))
+        XCTAssertEqual(decoded.questionTimeout, RoundSettingsMessage.defaultQuestionTimeout)
+        XCTAssertEqual(SyncCodec.message(in: try SyncCodec.payload(.settings(settings))), .settings(settings))
+    }
+
+    func testStartRoundFromBeforeTheWatchAskedAboutStrokesHasTheDefaultTimeoutAndNoBag() throws {
+        let start = StartRound(roundID: roundID, date: Date(timeIntervalSince1970: 1_700_000_000), course: Data([1]),
+                               pins: [], strokes: StrokesSnapshot(roundID: roundID, version: 0, holes: []),
+                               streamBase: 0, version: "0.9.0", questionTimeout: 30, bag: GolfBag(ids: ["dr", "pu"]).sent)
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: try SyncCodec.encode(.startRound(start)), format: nil) as? [String: Any])
+        var inner = try XCTUnwrap((plist["startRound"] as? [String: Any])?["_0"] as? [String: Any])
+        inner.removeValue(forKey: "questionTimeout")
+        inner.removeValue(forKey: "bag")
+        plist["startRound"] = ["_0": inner]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+
+        guard case .startRound(let decoded) = try SyncCodec.decode(data) else { return XCTFail("Not a start") }
+        XCTAssertEqual(decoded.questionTimeout, RoundSettingsMessage.defaultQuestionTimeout)
+        XCTAssertEqual(decoded.bag, [])
+        guard case .startRound(let full) = try SyncCodec.decode(try SyncCodec.encode(.startRound(start))) else { return XCTFail("Not a start") }
+        XCTAssertEqual(full.settings, RoundSettingsMessage(roundID: roundID, developerMode: false, greenZone: HoleShape.chipZoneMargin,
+                                                           questionTimeout: 30, bag: GolfBag(ids: ["dr", "pu"]).sent))
+    }
+
+    func testTheBagIsSentWithEachClubsYards() {
+        let bag = GolfBag(clubs: GolfBag.standard.clubs, distances: [Club.named("dr")!: 251])
+
+        XCTAssertEqual(bag.sent.first, BagClub(clubID: "dr", distance: 251))
+        XCTAssertEqual(bag.sent.last, BagClub(clubID: "pu", distance: nil), "The putter has no distance")
+        XCTAssertEqual(GolfBag(bag.sent), bag)
+        XCTAssertEqual(GolfBag([BagClub(clubID: "7i", distance: 150), BagClub(clubID: "no such club", distance: 1)]).clubs.map(\.id), ["7i"])
+    }
+
     func testSendLogRoundTrips() throws {
         XCTAssertEqual(SyncCodec.message(in: try SyncCodec.payload(.sendLog)), .sendLog)
     }

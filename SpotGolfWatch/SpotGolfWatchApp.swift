@@ -34,11 +34,14 @@ private struct WatchRootView: View {
                 PermissionsView()
             }
         }
-        // Permissions may have been turned on in Settings while the app was away
-        .onChange(of: scenePhase) { _, phase in
+        // Permissions may have been turned on in Settings while the app was away. The stroke
+        // prompts need to know when the player looks at the watch: the app is active only on a
+        // lit screen
+        .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 services.permissions.refresh()
             }
+            services.screenChanged(isAwake: phase == .active)
         }
     }
 }

@@ -9,14 +9,16 @@ final class LaunchOptionsTests: XCTestCase {
         XCTAssertFalse(options.isUITesting)
         XCTAssertFalse(options.keepsRounds)
         XCTAssertFalse(options.startsRound)
+        XCTAssertFalse(options.asksAboutStrokes)
     }
 
     func testReadsEachArgument() {
-        let options = LaunchOptions(arguments: ["SpotGolf", "--ui-testing", "--keep-rounds", "--start-round"])
+        let options = LaunchOptions(arguments: ["SpotGolf", "--ui-testing", "--keep-rounds", "--start-round", "--ask-strokes"])
 
         XCTAssertTrue(options.isUITesting)
         XCTAssertTrue(options.keepsRounds)
         XCTAssertTrue(options.startsRound)
+        XCTAssertTrue(options.asksAboutStrokes)
     }
 
 }

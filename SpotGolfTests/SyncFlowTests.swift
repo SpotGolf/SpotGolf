@@ -706,6 +706,48 @@ final class SyncFlowTests: XCTestCase {
         XCTAssertEqual(WatchSync.greenZone, 20)
     }
 
+    func testWatchQuestionTimeoutAndBagReachTheWatchWithTheRound() {
+        let pair = SyncPair(startTimeout: 0.05)
+        defer {
+            UserDefaults.standard.removeObject(forKey: WatchSync.questionTimeoutKey)
+            UserDefaults.standard.removeObject(forKey: WatchSync.bagKey)
+        }
+        XCTAssertEqual(WatchSync.questionTimeout, RoundSettingsMessage.defaultQuestionTimeout, "The default until the phone says")
+        XCTAssertEqual(WatchSync.bag, GolfBag(clubs: []), "No bag until the phone sends one")
+        let bag = GolfBag(clubs: GolfBag.standard.clubs, distances: [Club.named("7i")!: 152])
+        pair.phone.questionTimeout = { 20 }
+        pair.phone.bag = { bag }
+
+        pair.startRound()
+
+        XCTAssertEqual(WatchSync.questionTimeout, 20)
+        XCTAssertEqual(WatchSync.bag, bag)
+        XCTAssertEqual(WatchSync.bag.distance(of: Club.named("7i")!), 152)
+        XCTAssertTrue(WatchSync.bag.clubs.contains { $0.kind == .putter })
+    }
+
+    func testAChangedTimeoutOrBagReachesTheWatchWhenTheRoundIsOpened() {
+        let pair = SyncPair(startTimeout: 0.05)
+        defer {
+            for key in [WatchSync.questionTimeoutKey, WatchSync.bagKey, WatchSync.greenZoneKey, WatchSync.developerModeKey] {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        var received: [RoundSettingsMessage] = []
+        pair.watch.onSettings = { received.append($0) }
+        let id = pair.startRound()
+        let bag = GolfBag(ids: ["dr", "7i", "pu"])
+        pair.phone.questionTimeout = { 5 }
+        pair.phone.bag = { bag }
+
+        pair.phone.sendSettings()
+
+        XCTAssertEqual(WatchSync.questionTimeout, 5)
+        XCTAssertEqual(WatchSync.bag, bag)
+        XCTAssertEqual(received, [RoundSettingsMessage(roundID: id, developerMode: false, greenZone: HoleShape.chipZoneMargin,
+                                                       questionTimeout: 5, bag: bag.sent)])
+    }
+
     func testSettingsSentWhenTheRoundIsOpenedReachTheWatch() {
         let pair = SyncPair(startTimeout: 0.05)
         defer {
@@ -1212,6 +1254,140 @@ final class SyncFlowTests: XCTestCase {
         XCTAssertEqual(watchRound(id)?.allStrokes.count, 1)
     }
 
+    // MARK: - Strokes added on the watch
+
+    /// A stroke the player confirmed on the watch, from a suggestion.
+    private func watchStroke(suggestion: UUID = UUID(), second: TimeInterval = 600) -> Stroke {
+        Stroke(coordinate: CLLocationCoordinate2D(latitude: 39.9, longitude: -105.0), club: Club.named("5i"),
+               origin: .suggestion(id: suggestion), hitAt: Date().addingTimeInterval(second))
+    }
+
+    func testAStrokeAddedOnTheWatchReachesThePhoneAndIsNoLongerKept() throws {
+        let id = pair.startRound()
+        let stroke = watchStroke()
+
+        pair.watch.addStroke(stroke, holeIndex: 2)
+
+        XCTAssertEqual(phoneRound(id)?.hole(at: 2).strokes, [stroke])
+        XCTAssertEqual(phoneRound(id)?.watchChangeNumber, 1)
+        XCTAssertEqual(phoneRound(id)?.displayHoleIndex, 0, "The hole the phone shows does not follow the stroke")
+        let watch = try XCTUnwrap(watchRound(id))
+        XCTAssertEqual(watch.hole(at: 2).strokes, [stroke])
+        XCTAssertEqual(watch.pendingWatchChanges, [], "The phone's strokes said it was applied")
+        XCTAssertEqual(watch.strokesVersion, phoneRound(id)?.strokesVersion)
+    }
+
+    func testAClubPickedOnTheWatchReachesThePhone() throws {
+        let id = pair.startRound()
+        let stroke = watchStroke()
+        pair.watch.addStroke(stroke, holeIndex: 0)
+
+        pair.watch.setStrokeClub(strokeID: stroke.id, club: try XCTUnwrap(Club.named("7i")))
+
+        XCTAssertEqual(phoneRound(id)?.hole(at: 0).strokes.map(\.clubID), ["7i"])
+        XCTAssertEqual(watchRound(id)?.hole(at: 0).strokes.map(\.clubID), ["7i"])
+        XCTAssertEqual(phoneRound(id)?.watchChangeNumber, 2)
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges, [])
+    }
+
+    func testAStrokeAddedWithThePhoneOutOfReachIsOnTheWatchAtOnceAndOnThePhoneLater() {
+        let id = pair.startRound()
+        let stroke = watchStroke()
+        pair.setReachable(false)
+
+        pair.watch.addStroke(stroke, holeIndex: 0)
+
+        XCTAssertEqual(watchRound(id)?.allStrokes, [stroke])
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges.map(\.number), [1])
+        XCTAssertEqual(phoneRound(id)?.allStrokes, [])
+
+        // The queued copy arrives while neither can send
+        pair.watchTransport.deliverQueued()
+        XCTAssertEqual(phoneRound(id)?.allStrokes, [stroke])
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges.map(\.number), [1], "The watch has not heard yet")
+
+        pair.phoneTransport.deliverContext()
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges, [])
+        XCTAssertEqual(watchRound(id)?.allStrokes, [stroke])
+    }
+
+    func testStrokeChangesAreSentAgainWhenThePhoneIsBackInReachAndAppliedOnce() {
+        let id = pair.startRound()
+        let first = watchStroke(second: 600)
+        let second = watchStroke(second: 900)
+        pair.setReachable(false)
+        pair.watch.addStroke(first, holeIndex: 0)
+        pair.watch.addStroke(second, holeIndex: 0)
+
+        pair.setReachable(true)
+
+        XCTAssertEqual(phoneRound(id)?.allStrokes, [first, second])
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges, [])
+
+        // The queued copies arrive late: the first holds one change, the second both
+        pair.watchTransport.deliverQueued()
+        XCTAssertEqual(phoneRound(id)?.allStrokes, [first, second])
+        XCTAssertEqual(phoneRound(id)?.watchChangeNumber, 2)
+        XCTAssertEqual(watchRound(id)?.allStrokes, [first, second])
+    }
+
+    func testASnapshotFromBeforeThePhoneAppliedAStrokeDoesNotTakeItOffTheWatch() {
+        let id = pair.startRound()
+        let onWatch = watchStroke()
+        let onPhone = Stroke(coordinate: CLLocationCoordinate2D(latitude: 39.8, longitude: -105.0))
+        // The watch's change is on its way while the phone changes a stroke of its own
+        pair.watchTransport.holdsSends = true
+        pair.watch.addStroke(onWatch, holeIndex: 1)
+
+        pair.phoneRounds.addStroke(to: id, holeIndex: 0, stroke: onPhone)
+
+        XCTAssertEqual(watchRound(id)?.holes.map(\.strokes), [[onPhone], [onWatch]])
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges.map(\.number), [1])
+
+        pair.watchTransport.holdsSends = false
+        pair.watchTransport.releaseHeld()
+        XCTAssertEqual(phoneRound(id)?.holes.map(\.strokes), [[onPhone], [onWatch]])
+        XCTAssertEqual(watchRound(id)?.holes.map(\.strokes), [[onPhone], [onWatch]])
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges, [])
+    }
+
+    func testAStrokeFromTheWatchDeletedOnThePhoneStaysDeleted() throws {
+        let id = pair.startRound()
+        let stroke = watchStroke()
+        pair.watch.addStroke(stroke, holeIndex: 0)
+
+        pair.phoneRounds.removeStroke(stroke, from: id)
+
+        XCTAssertEqual(phoneRound(id)?.allStrokes, [])
+        XCTAssertEqual(watchRound(id)?.allStrokes, [])
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges, [])
+    }
+
+    func testASuggestionTakenOnThePhoneFirstIsNotAddedAgainFromTheWatch() {
+        let id = pair.startRound()
+        let suggestion = UUID()
+        let onPhone = watchStroke(suggestion: suggestion)
+        pair.watchTransport.holdsSends = true
+        pair.watch.addStroke(watchStroke(suggestion: suggestion), holeIndex: 0)
+
+        pair.phoneRounds.addStroke(to: id, holeIndex: 0, stroke: onPhone)
+        pair.watchTransport.holdsSends = false
+        pair.watchTransport.releaseHeld()
+
+        XCTAssertEqual(phoneRound(id)?.allStrokes, [onPhone])
+        XCTAssertEqual(watchRound(id)?.allStrokes, [onPhone], "The watch's own stroke gives way")
+        XCTAssertEqual(watchRound(id)?.pendingWatchChanges, [])
+    }
+
+    func testAStrokeChangeForARoundThePhoneDoesNotKnowIsIgnored() {
+        pair.startRound()
+        let unknown = StrokeChanges(roundID: UUID(), changes: [StrokeChange(number: 1, change: .add(stroke: watchStroke(), holeIndex: 0))])
+
+        pair.watchSync.send(.strokeChanges(unknown))
+
+        XCTAssertEqual(pair.phoneRounds.rounds.flatMap(\.allStrokes), [])
+    }
+
     // MARK: - The hole each device shows
 
     /// How many messages the two devices have sent.
@@ -1243,8 +1419,10 @@ final class SyncFlowTests: XCTestCase {
         pair.watchTransport.deliverContext()
 
         XCTAssertEqual(watchRound(id)?.playingHoleIndex, 1)
+        XCTAssertEqual(watchRound(id)?.playingHoleChanges.map(\.holeIndex), [1])
         XCTAssertEqual(phoneRound(id)?.displayHoleIndex, 0)
         XCTAssertEqual(phoneRound(id)?.playingHoleIndex, 0)
+        XCTAssertEqual(phoneRound(id)?.playingHoleChanges, [])
         XCTAssertEqual(sentCount(), before, "A hole change sends nothing")
     }
 

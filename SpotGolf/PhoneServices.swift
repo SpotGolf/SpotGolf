@@ -74,6 +74,10 @@ final class PhoneServices {
         phoneSync.developerMode = { UserDefaults.standard.bool(forKey: SettingsKey.developerMode) }
         #endif
         phoneSync.greenZone = { UserDefaults.standard.double(forKey: SettingsKey.greenZone) }
+        phoneSync.questionTimeout = { UserDefaults.standard.double(forKey: SettingsKey.watchQuestionTimeout) }
+        // The bag the phone's own club guesses go by, so the watch guesses the same club
+        let caddieStore = caddie
+        phoneSync.bag = { caddieStore.guessBag }
 
         roundTracker = RoundTracker(rounds: rounds, location: location, showsActivity: !isUITesting)
         // UI tests run without iCloud

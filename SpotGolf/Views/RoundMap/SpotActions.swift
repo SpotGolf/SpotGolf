@@ -11,8 +11,8 @@ enum SpotActions {
                         services: PhoneServices, spot: inout SpotSelection) {
         spot.newIndex = round.hole(at: holeIndex).strokes.count // capture before append
         var stroke = Stroke(coordinate: coordinate,
-                            club: HoleOverview.guessedClub(round, holeIndex: holeIndex, strokeIndex: spot.newIndex,
-                                                           at: coordinate, bag: services.caddie.guessBag))
+                            club: ClubGuess.club(in: services.caddie.guessBag, round: round, holeIndex: holeIndex,
+                                                 strokeIndex: spot.newIndex, at: coordinate))
         stroke.hitAt = StrokeFinder.estimatedTime(of: stroke, in: startWindow)
         services.roundStore.addStroke(to: round.id, holeIndex: holeIndex, stroke: stroke)
         spot.stroke = stroke
@@ -31,11 +31,11 @@ enum SpotActions {
         services.roundStore.addStroke(to: round.id, holeIndex: holeIndex, stroke: stroke)
     }
 
-    /// Turns a suggestion into a real stroke, after the hole's other strokes, and opens it in the
-    /// spot sheet.
+    /// Turns a suggestion into a real stroke, in the order it was hit, and opens it in the spot
+    /// sheet.
     static func takeSuggestion(_ suggestion: StrokeSuggestion, round: Round, holeIndex: Int, services: PhoneServices,
                                spot: inout SpotSelection) {
-        let newIndex = round.hole(at: holeIndex).strokes.count // capture before append
+        let newIndex = round.suggestedStrokeIndex(hitAt: suggestion.timestamp, holeIndex: holeIndex) // before the add
         guard let stroke = services.roundStore.addSuggestedStroke(
             suggestion, holeIndex: holeIndex, roundID: round.id, bag: services.caddie.guessBag) else { return }
         spot.newIndex = newIndex

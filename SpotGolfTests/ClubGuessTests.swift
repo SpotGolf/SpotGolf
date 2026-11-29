@@ -50,10 +50,10 @@ final class ClubGuessTests: XCTestCase {
         let approach = PathCourse.coordinate(north: 280, east: 0).clLocation.coordinate
         let green = PathCourse.coordinate(north: 300, east: 0).clLocation.coordinate
 
-        XCTAssertEqual(HoleOverview.guessedClub(round, holeIndex: 0, strokeIndex: 0, at: tee, bag: bag)?.id, "dr")
-        XCTAssertEqual(HoleOverview.guessedClub(round, holeIndex: 0, strokeIndex: 1, at: approach, bag: bag)?.id, "lw",
+        XCTAssertEqual(ClubGuess.club(in: bag, round: round, holeIndex: 0, strokeIndex: 0, at: tee)?.id, "dr")
+        XCTAssertEqual(ClubGuess.club(in: bag, round: round, holeIndex: 0, strokeIndex: 1, at: approach)?.id, "lw",
                        "20 m from the green's center is a chip")
-        XCTAssertEqual(HoleOverview.guessedClub(round, holeIndex: 0, strokeIndex: 2, at: green, bag: bag)?.id, "pu")
+        XCTAssertEqual(ClubGuess.club(in: bag, round: round, holeIndex: 0, strokeIndex: 2, at: green)?.id, "pu")
     }
 
 }

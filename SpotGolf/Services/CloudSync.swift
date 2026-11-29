@@ -494,6 +494,7 @@ final class CloudSync {
         record["changedAt"] = defaults.object(forKey: SettingsKey.settingsChangedAt) as? Date ?? Date()
         record["stationaryThreshold"] = settings.stationaryThreshold
         record["greenZone"] = settings.greenZone
+        record["watchQuestionTimeout"] = settings.watchQuestionTimeout
         record["sharePins"] = settings.sharePins ? 1 : 0
         record["clubs"] = try? JSONEncoder().encode(settings.clubs)
         return record
@@ -505,8 +506,10 @@ final class CloudSync {
               let sharePins = record["sharePins"] as? Int,
               let clubsData = record["clubs"] as? Data,
               let clubs = try? JSONDecoder().decode([SyncedSettings.Club].self, from: clubsData) else { return nil }
+        // Settings saved before the watch asked about strokes have no timeout
+        let watchQuestionTimeout = record["watchQuestionTimeout"] as? Double ?? RoundSettingsMessage.defaultQuestionTimeout
         return SyncedSettings(stationaryThreshold: stationaryThreshold, greenZone: greenZone,
-                              sharePins: sharePins != 0, clubs: clubs)
+                              watchQuestionTimeout: watchQuestionTimeout, sharePins: sharePins != 0, clubs: clubs)
     }
 
     // MARK: - Records

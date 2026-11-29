@@ -35,8 +35,8 @@ struct SpotEditSheet: View {
         if let club = stroke.club { return club }
         let holeIndex = round.holeIndex(containing: stroke.id) ?? shownHoleIndex
         let strokeIndex = round.hole(at: holeIndex).strokes.firstIndex { $0.id == stroke.id } ?? spot.newIndex
-        return HoleOverview.guessedClub(round, holeIndex: holeIndex, strokeIndex: strokeIndex, at: stroke.coordinate,
-                                        bag: services.caddie.guessBag)
+        return ClubGuess.club(in: services.caddie.guessBag, round: round, holeIndex: holeIndex, strokeIndex: strokeIndex,
+                              at: stroke.coordinate)
     }
 
     /// With the putter picked, what the stroke counts as: a putt on the green, and a chip off it,

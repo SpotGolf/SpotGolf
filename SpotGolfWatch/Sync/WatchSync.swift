@@ -74,6 +74,25 @@ final class WatchSync {
         UserDefaults.standard.object(forKey: greenZoneKey) as? Double ?? HoleShape.chipZoneMargin
     }
 
+    /// Where the phone's Watch question timeout setting is kept, for a round resumed after a relaunch.
+    static let questionTimeoutKey = "questionTimeout"
+
+    /// The last Watch question timeout the phone sent, in seconds. The default until the phone says.
+    static var questionTimeout: TimeInterval {
+        // Read as a number: a UI test's launch argument is text
+        UserDefaults.standard.object(forKey: questionTimeoutKey) == nil
+            ? RoundSettingsMessage.defaultQuestionTimeout : UserDefaults.standard.double(forKey: questionTimeoutKey)
+    }
+
+    /// Where the player's bag is kept, as the phone sent it.
+    static let bagKey = "golfBag"
+
+    /// The last bag the phone sent, for the club pane and the club guess. Empty before any.
+    static var bag: GolfBag {
+        let sent = UserDefaults.standard.data(forKey: bagKey).flatMap { try? JSONDecoder().decode([BagClub].self, from: $0) }
+        return GolfBag(sent ?? [])
+    }
+
     init(sync: SyncService, rounds: RoundStore, streams: StreamStore) {
         self.sync = sync
         self.rounds = rounds
@@ -140,6 +159,43 @@ final class WatchSync {
         }
         streams.append([.event(event)], roundID: round.id)
         sender.pump()
+    }
+
+    // MARK: - Strokes
+
+    /// Adds a stroke the player confirmed on the watch to the active round. The watch's copy has
+    /// it at once; the phone, which owns the strokes, gets it now or when it is next in reach.
+    func addStroke(_ stroke: Stroke, holeIndex: Int) {
+        change(.add(stroke: stroke, holeIndex: holeIndex))
+    }
+
+    /// Sets the club of a stroke the watch added, in the active round.
+    func setStrokeClub(strokeID: UUID, club: Club) {
+        change(.setClub(strokeID: strokeID, clubID: club.id))
+    }
+
+    private func change(_ change: StrokeChange.Change) {
+        guard let round = rounds.activeRound else {
+            Log.rounds.error("Dropped a stroke change: no active round")
+            return
+        }
+        rounds.addWatchChange(change, roundID: round.id)
+        sendStrokeChanges(round.id, queues: true)
+    }
+
+    /// Sends every stroke change the phone has not said it applied. Queued too when a change is
+    /// new, so it arrives even if either app quits first.
+    private func sendStrokeChanges(_ roundID: UUID, queues: Bool) {
+        guard let round = rounds.round(roundID), !round.pendingWatchChanges.isEmpty else { return }
+        let message = SyncMessage.strokeChanges(StrokeChanges(roundID: roundID, changes: round.pendingWatchChanges))
+        sync.send(message, reply: { [weak self] reply in
+            if case .strokes(let strokes) = reply {
+                self?.snapshots.apply(strokes)
+            }
+        })
+        if queues {
+            sync.queue(message)
+        }
     }
 
     // MARK: - End
@@ -242,7 +298,8 @@ final class WatchSync {
         case .sendLog:
             onSendLog?()
             return nil
-        case .startRoundAck, .startRoundRefused, .startRoundChecking, .endRound, .streamBatch, .chunk, .puttSession:
+        case .startRoundAck, .startRoundRefused, .startRoundChecking, .endRound, .streamBatch, .chunk, .puttSession,
+             .strokeChanges:
             return nil
         }
     }
@@ -303,8 +360,7 @@ final class WatchSync {
         }
 
         Log.rounds.notice("Round \(start.roundID) started by the phone")
-        store(RoundSettingsMessage(roundID: start.roundID, developerMode: start.developerMode,
-                                   greenZone: start.greenZone))
+        store(start.settings)
 
         // Another round still recording ends the usual way first
         if let other = rounds.activeRound, other.id != start.roundID {
@@ -350,12 +406,14 @@ final class WatchSync {
     private func store(_ settings: RoundSettingsMessage) {
         UserDefaults.standard.set(settings.developerMode, forKey: Self.developerModeKey)
         UserDefaults.standard.set(settings.greenZone, forKey: Self.greenZoneKey)
+        UserDefaults.standard.set(settings.questionTimeout, forKey: Self.questionTimeoutKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(settings.bag), forKey: Self.bagKey)
     }
 
     /// Settings sent mid-round. Ignored for any round but the active one.
     private func apply(_ settings: RoundSettingsMessage) {
         guard rounds.activeRound?.id == settings.roundID else { return }
-        Log.rounds.notice("Settings for round \(settings.roundID): Developer Mode \(settings.developerMode), green zone \(settings.greenZone) m")
+        Log.rounds.notice("Settings for round \(settings.roundID): Developer Mode \(settings.developerMode), green zone \(settings.greenZone) m, question timeout \(settings.questionTimeout) s, \(settings.bag.count) clubs")
         store(settings)
         onSettings?(settings)
     }
@@ -404,6 +462,10 @@ final class WatchSync {
         guard sync.transport.isReachable else { return }
         for round in rounds.rounds where round.status == .ended && !round.endConfirmed {
             sendEndRound(round.id)
+        }
+        // The queued copies may still be on their way: the phone applies each change once
+        for round in rounds.rounds where !round.pendingWatchChanges.isEmpty {
+            sendStrokeChanges(round.id, queues: false)
         }
         sender.pump()
     }

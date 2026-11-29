@@ -96,6 +96,55 @@ final class WatchRoundFlowUITests: XCTestCase {
         endRound()
     }
 
+    func testAStrokeQuestionAddsTheStrokeThenAsksForItsClubThenAboutThePutt() throws {
+        let question = startRoundThatAsksAboutStrokes()
+        XCTAssertFalse(question.exists, "Nothing is asked yet")
+
+        // The shot is asked about first: it is the older. The question names the stroke's hole,
+        // not the hole the watch has moved on to
+        app.buttons["Next hole"].tap()
+        XCTAssertTrue(question.waitToExist(), "The question should cover the round")
+        XCTAssertEqual(question.label, "Did you hit a shot on hole 1?")
+        app.buttons["strokeYes"].tap()
+
+        // Yes adds the stroke at once, then asks for its club, with the guess marked
+        XCTAssertTrue(app.staticTexts["strokeClubTitle"].waitToExist(), "The club pane should follow Yes to a shot")
+        XCTAssertTrue(app.buttons["strokeClub-dr"].waitToExist(), "The guessed club should be in view")
+        app.buttons["strokeClub-3w"].tap()
+
+        // The putt's question is next, and No only closes it
+        XCTAssertTrue(waitForLabel(of: question, in: ["Did you putt on hole 1?"]), "The putt should be asked about next")
+        app.buttons["strokeNo"].tap()
+        XCTAssertTrue(question.waitToVanish(), "No should close the question")
+
+        // Back on hole 1: the shot is a stroke, and the putt answered No is not
+        app.buttons["Previous hole"].tap()
+        XCTAssertTrue(app.staticTexts["Hole 1"].waitToExist(), "Hole 1 should be shown")
+        XCTAssertTrue(app.staticTexts["1"].waitToExist(), "Hole 1 should have one stroke")
+
+        endRound()
+    }
+
+    func testAClubPaneNotTappedClosesByItselfAndTheStrokeStays() throws {
+        app.launchArguments += ["-questionTimeout", "3"]
+        let question = startRoundThatAsksAboutStrokes()
+
+        app.buttons["Next hole"].tap()
+        XCTAssertTrue(question.waitToExist(), "The question should cover the round")
+        app.buttons["strokeYes"].tap()
+        let clubTitle = app.staticTexts["strokeClubTitle"]
+        XCTAssertTrue(clubTitle.waitToExist(), "The club pane should follow Yes to a shot")
+
+        // No tap for 3 seconds: the pane closes, and so does the putt's question waiting behind it
+        XCTAssertTrue(clubTitle.waitToVanish(timeout: 10), "The club pane should close by itself")
+        XCTAssertFalse(question.exists, "The question waiting behind the club pane closes with it")
+        app.buttons["Previous hole"].tap()
+        XCTAssertTrue(app.staticTexts["Hole 1"].waitToExist(), "Hole 1 should be shown")
+        XCTAssertTrue(app.staticTexts["1"].waitToExist(), "The stroke stays, with the guessed club")
+
+        endRound()
+    }
+
     func testWorkoutRecoveredAfterAppQuits() throws {
         // ── Start a round, which starts the workout ──
         app.launchArguments.append("--start-round")
@@ -205,6 +254,16 @@ final class WatchRoundFlowUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Starts a round whose first change of hole asks about a shot and then a putt on hole 1.
+    /// Returns the question's text, which is not on screen yet.
+    private func startRoundThatAsksAboutStrokes() -> XCUIElement {
+        app.launchArguments += ["--start-round", "--ask-strokes"]
+        launchApp()
+        dismissHealthAccessAlerts()
+        XCTAssertTrue(app.staticTexts["Hole 1"].waitToExist(), "Hole 1 label should be visible")
+        return app.staticTexts["strokeQuestion"]
+    }
 
     /// Launches the app and makes sure it is the test's own. Around the end of a round the
     /// system can launch the app by itself, in the moment between the test quitting the last

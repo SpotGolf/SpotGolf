@@ -17,7 +17,9 @@
 4. Stops at the end of the round, at --to, when the phone's round ends, or on Ctrl-C.
 
 Every time lines up with the round's start on the phone simulator. With --from, the replay starts
-that far into the round, and the round's start counts as that point.
+at the tee shot nearest that far into the round, and its first moment is when you answer y. It
+starts 30 seconds before the shot, so the apps see the player standing on the tee and then the
+shot, and the hole starts as it did in the round.
 
 The simulators default to the click-testing pair, SpotGolf Phone and SpotGolf Watch. Both must be
 booted with the apps installed. The apps are not changed.
@@ -44,6 +46,9 @@ CLIP_LEAD = 20.0
 ACCEL_RATE = 800
 SWING_CLIP = 0.25
 SWING_AT = 0.1
+# With --from, the replay starts this long before the nearest tee shot: the swing's clip goes in
+# CLIP_LEAD early, and the player must be seen standing still before the swing
+TEE_LEAD = 30.0
 SETTINGS = {"stationaryThreshold": "-float", "greenZone": "-float", "developerMode": "-bool"}
 
 
@@ -198,6 +203,29 @@ def schedule(folder, start_t, end_t):
     return events
 
 
+def tee_shots(folder):
+    """(t, hole number) of each hole's first stroke, in time order. A hole with no stroke uses its
+    start in holes.csv, which for the first hole is the round's start."""
+    shots = {}
+    for stroke in read_csv(os.path.join(folder, "timeline/strokes.csv")):
+        if stroke["t"] and stroke["stroke"] == "1":
+            shots.setdefault(int(stroke["holeIndex"]), (float(stroke["t"]), stroke["hole"]))
+    for hole in read_csv(os.path.join(folder, "timeline/holes.csv")):
+        if hole["t"]:
+            shots.setdefault(int(hole["holeIndex"]), (float(hole["t"]), hole["hole"]))
+    return sorted(shots.values())
+
+
+def nearest_tee_shot(folder, t):
+    """(start, hole number, shot time) for a replay asked to start at `t`: TEE_LEAD before the tee
+    shot nearest `t`. None when the round has no holes."""
+    shots = tee_shots(folder)
+    if not shots:
+        return None
+    shot, hole = min(shots, key=lambda s: abs(s[0] - t))
+    return max(shot - TEE_LEAD, 0), hole, shot
+
+
 def print_holes(folder):
     for hole in read_csv(os.path.join(folder, "timeline/holes.csv")):
         start = f"{float(hole['t']) / 60:6.1f} min" if hole["t"] else "     -    "
@@ -250,7 +278,8 @@ def main():
     parser.add_argument("folder", type=path_arg, help="a round folder from export-round.py")
     parser.add_argument("--phone", default="SpotGolf Phone", help="phone simulator name or UDID")
     parser.add_argument("--watch", default="SpotGolf Watch", help="watch simulator name or UDID")
-    parser.add_argument("--from", dest="start", type=float, default=0, help="minutes into the round to start")
+    parser.add_argument("--from", dest="start", type=float, default=0,
+                        help="minutes into the round to start: the replay starts 30 s before the tee shot nearest it")
     parser.add_argument("--to", dest="end", type=float, help="minutes into the round to stop")
     parser.add_argument("--holes", action="store_true", help="print when each hole and green starts")
     parser.add_argument("--keep-settings", action="store_true", help="leave the phone's settings as they are")
@@ -263,6 +292,12 @@ def main():
         print_holes(folder)
         return
     start_t = args.start * 60
+    if start_t > 0:
+        tee = nearest_tee_shot(folder, start_t)
+        if tee:
+            start_t, hole, shot = tee
+            print(f"Starting at {start_t / 60:.1f} min, {shot - start_t:.0f} s before hole {hole}'s tee shot "
+                  f"at {shot / 60:.1f} min: the tee shot nearest --from {args.start:g}")
     end_t = args.end * 60 if args.end is not None else (summary.get("duration") or math.inf)
     events = schedule(folder, start_t, end_t)
     fixes = [e for e in events if e[1] == "fix"]
@@ -289,9 +324,14 @@ def main():
     if not confirm("Round started on the phone simulator? Continue the replay"):
         return
     round_start = wait_for_round(phone_store, asked_at)
+    # From the round's start, every time lines up with the round on the phone. With --from, the
+    # replay's first moment is now instead: the round was started a while ago, the watch ran its
+    # checks and the user answered, so lined up with the round's start the tee shot would already
+    # be in the past, its fixes dropped and its swing never felt
+    origin = round_start if start_t == 0 else max(round_start, time.time())
 
     def wall(t):
-        return round_start + t - start_t
+        return origin + t - start_t
 
     # Clips are sent CLIP_LEAD early; everything else when it is due
     sends = []
