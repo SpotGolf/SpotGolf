@@ -5,6 +5,7 @@ import os
 
 @main
 struct SpotGolfApp: App {
+    @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var appDelegate
     @State private var services: PhoneServices
     /// The splash shows once, over the app, on a cold launch
     @State private var showsSplash = SplashTimeline.shows(isUITesting: LaunchOptions.current.isUITesting,
@@ -16,7 +17,9 @@ struct SpotGolfApp: App {
         if LaunchOptions.current.isUITesting {
             UIView.setAnimationsEnabled(false)
         }
-        _services = State(initialValue: PhoneServices())
+        let services = PhoneServices()
+        PhoneAppDelegate.pinShare = services.pinShare
+        _services = State(initialValue: services)
     }
 
     var body: some Scene {

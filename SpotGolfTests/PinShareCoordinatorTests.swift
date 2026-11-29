@@ -11,6 +11,11 @@ final class FakePinSharing: PinSharing {
     var hasAccount = true
     var failsUploads = false
     var failsFetches = false
+    var failsSubscriptions = false
+    /// The subscription held, as CloudKit keeps it.
+    private(set) var subscription: (courseID: UUID, courseDate: String)?
+    private(set) var subscribeCount = 0
+    private(set) var unsubscribeCount = 0
     private(set) var fetchCount = 0
     private(set) var uploaded: [SharedPin] = []
 
@@ -27,6 +32,18 @@ final class FakePinSharing: PinSharing {
         uploaded.append(pin)
         stored[pin.recordName] = pin
     }
+
+    func subscribe(courseID: UUID, courseDate: String) async throws {
+        subscribeCount += 1
+        if failsSubscriptions { throw URLError(.notConnectedToInternet) }
+        subscription = (courseID, courseDate)
+    }
+
+    func unsubscribe() async throws {
+        unsubscribeCount += 1
+        if failsSubscriptions { throw URLError(.notConnectedToInternet) }
+        subscription = nil
+    }
 }
 
 @MainActor
@@ -39,6 +56,8 @@ final class PinShareCoordinatorTests: XCTestCase {
     private var coordinator: PinShareCoordinator!
     private var pinChanges = 0
     private let now = Date()
+    /// Added to `now` for the coordinator's clock.
+    private var elapsed: TimeInterval = 0
 
     override func setUp() async throws {
         try await super.setUp()
@@ -50,9 +69,10 @@ final class PinShareCoordinatorTests: XCTestCase {
         sharing = FakePinSharing()
         sharesPins = true
         pinChanges = 0
+        elapsed = 0
         coordinator = PinShareCoordinator(rounds: store, sharing: sharing,
                                           sharesPins: { [weak self] in self?.sharesPins ?? false },
-                                          now: { [now] in now })
+                                          now: { [weak self, now] in now.addingTimeInterval(self?.elapsed ?? 0) })
     }
 
     override func tearDown() async throws {
@@ -169,6 +189,94 @@ final class PinShareCoordinatorTests: XCTestCase {
         await run()
 
         XCTAssertEqual(sharing.fetchCount, 2)
+    }
+
+    // MARK: - Subscription
+
+    func testSharingRoundSubscribesToItsCourseAndDay() async {
+        _ = await startRound()
+
+        XCTAssertEqual(sharing.subscription?.courseID, PathCourse.selection.course.id)
+        XCTAssertEqual(sharing.subscription?.courseDate, SharedPin.courseDate(for: now))
+        XCTAssertEqual(sharing.subscribeCount, 1)
+    }
+
+    func testRoundThatDoesNotShareUnsubscribesOnce() async {
+        sharesPins = false
+
+        _ = await startRound()
+        await run()
+
+        XCTAssertNil(sharing.subscription)
+        XCTAssertEqual(sharing.subscribeCount, 0)
+        XCTAssertEqual(sharing.unsubscribeCount, 1)
+    }
+
+    func testEndedRoundUnsubscribes() async {
+        let id = await startRound()
+        // The check at launch, with no round, may have unsubscribed already
+        let before = sharing.unsubscribeCount
+
+        store.update(id) { $0.status = .ended }
+        await run()
+
+        XCTAssertNil(sharing.subscription)
+        XCTAssertEqual(sharing.unsubscribeCount, before + 1)
+    }
+
+    func testNewDaySubscribesAgain() async {
+        _ = await startRound()
+
+        elapsed = 24 * 60 * 60
+        await run()
+
+        XCTAssertEqual(sharing.subscription?.courseDate, SharedPin.courseDate(for: now.addingTimeInterval(elapsed)))
+        XCTAssertEqual(sharing.subscribeCount, 2)
+    }
+
+    func testSubscriptionIsNotChangedWhenNothingChanged() async {
+        _ = await startRound()
+        let unsubscribes = sharing.unsubscribeCount
+
+        await run()
+        await run()
+
+        XCTAssertEqual(sharing.subscribeCount, 1)
+        XCTAssertEqual(sharing.unsubscribeCount, unsubscribes)
+    }
+
+    func testFailedSubscriptionIsTriedAgain() async {
+        sharing.failsSubscriptions = true
+        _ = await startRound()
+        XCTAssertNil(sharing.subscription)
+
+        sharing.failsSubscriptions = false
+        await run()
+
+        XCTAssertNotNil(sharing.subscription)
+        XCTAssertEqual(sharing.subscribeCount, 2)
+    }
+
+    func testPushFetchesThePinsSavedSince() async {
+        let id = await startRound()
+        store(shared(1, east: 5))
+        pinChanges = 0
+
+        await coordinator.pushed()
+
+        XCTAssertEqual(store.round(id)?.pin(onHole: 1)?.source, .shared)
+        XCTAssertEqual(pinChanges, 1)
+    }
+
+    func testPushWithoutASharingRoundFetchesNothing() async {
+        await coordinator.pushed()
+        sharesPins = false
+        _ = await startRound()
+        let fetches = sharing.fetchCount
+
+        await coordinator.pushed()
+
+        XCTAssertEqual(sharing.fetchCount, fetches)
     }
 
     // MARK: - Upload

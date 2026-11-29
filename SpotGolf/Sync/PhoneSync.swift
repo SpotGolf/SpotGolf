@@ -29,13 +29,14 @@ final class PhoneSync {
         case checksFailed([CheckFailure])
     }
 
-    /// Rounds that are starting, and whether they are still waiting.
-    private(set) var startStates: [UUID: StartState] = [:]
+    /// How the starting round's start stands. Nil when no round is starting; only one round
+    /// can be in progress.
+    private(set) var startState: StartState?
 
     /// The start is still being sent: waiting, or timed out but not refused. A refusal waits
     /// for the user instead.
-    private func isSendingStart(_ roundID: UUID) -> Bool {
-        switch startStates[roundID] {
+    private var isSendingStart: Bool {
+        switch startState {
         case .waiting, .timedOut, .checking: true
         case .needsPermissions, .needsWatchUpdate, .checksFailed, nil: false
         }
@@ -68,8 +69,10 @@ final class PhoneSync {
     @ObservationIgnored var questionTimeout: () -> TimeInterval = { RoundSettingsMessage.defaultQuestionTimeout }
     /// The bag club guesses go by, sent with each round start for the watch's club pane.
     @ObservationIgnored var bag: () -> GolfBag = { GolfBag(clubs: []) }
-    private var startTimers: [UUID: Timer] = [:]
-    private var retryTimers: [UUID: Timer] = [:]
+    /// Times out the starting round's wait for the watch.
+    private var startTimer: Timer?
+    /// Sends the round in progress's failed start or end request again.
+    private var retryTimer: Timer?
 
     init(sync: SyncService, rounds: RoundStore, streams: StreamStore,
          requiresWatch: Bool = true, startTimeout: TimeInterval = SyncService.startTimeout,
@@ -94,8 +97,8 @@ final class PhoneSync {
         sync.onReachabilityChange { [weak self] in self?.reachabilityChanged() }
 
         // A round left starting when the app quit is sent again when the watch is reachable
-        for round in rounds.rounds where round.status == .starting {
-            startStates[round.id] = .timedOut
+        if rounds.currentRound?.status == .starting {
+            startState = .timedOut
         }
     }
 
@@ -127,17 +130,19 @@ final class PhoneSync {
     // MARK: - Start
 
     /// Adds a round and asks the watch to start it. It becomes active once the watch confirms.
+    /// Returns the round in progress instead when there is one, since only one can be.
     @discardableResult
     func startRound(courseSelection: CourseSelection) -> UUID {
+        if let current = rounds.currentRound { return current.id }
         let round = rounds.startRound(courseSelection: courseSelection, status: .starting)
         Log.rounds.notice("Round \(round.id) starting")
-        beginStart(round.id)
+        beginStart(round)
         return round.id
     }
 
     /// Resumes an ended round, through the same handshake as a new one.
     func resumeRound(_ roundID: UUID) {
-        guard rounds.currentRound == nil, rounds.round(roundID)?.status == .ended else { return }
+        guard rounds.currentRound == nil, let round = rounds.round(roundID), round.status == .ended else { return }
         rounds.update(roundID) { round in
             round.status = .starting
             round.resumedFromEnd = round.endedAt
@@ -145,20 +150,26 @@ final class PhoneSync {
             round.lastSeq = nil
             round.endConfirmed = false
         }
-        beginStart(roundID)
+        beginStart(round)
     }
 
     func retryStart(_ roundID: UUID) {
-        guard rounds.round(roundID)?.status == .starting else { return }
-        beginStart(roundID)
+        guard let round = rounds.round(roundID), round.status == .starting else { return }
+        beginStart(round)
     }
 
     /// Gives up on a round that has not started. If the watch did start it, it deletes it.
     /// A resumed round goes back to ended instead, and keeps its data.
     func cancelStart(_ roundID: UUID) {
-        guard let round = rounds.round(roundID), round.status == .starting else { return }
+        guard let round = rounds.round(roundID) else { return }
+        cancelStart(round)
+    }
+
+    private func cancelStart(_ round: Round) {
+        guard round.status == .starting else { return }
+        let roundID = round.id
         Log.rounds.notice("Round \(roundID) start cancelled")
-        stopWaiting(roundID)
+        stopWaiting()
         if let endedAt = round.resumedFromEnd {
             rounds.update(roundID) { round in
                 round.status = .ended
@@ -168,11 +179,7 @@ final class PhoneSync {
             }
             // If the watch did resume it, it ends it again and says where its stream ends
             let request = SyncMessage.endRequest(EndRequest(roundID: roundID, endedAt: endedAt))
-            sync.send(request, reply: { [weak self] reply in
-                if case .endAck(let ack) = reply {
-                    self?.watchEnded(ack.roundID, lastSeq: ack.lastSeq)
-                }
-            })
+            sync.send(request, reply: { [weak self] in self?.receiveReply($0) })
             sync.queue(request)
             return
         }
@@ -183,34 +190,35 @@ final class PhoneSync {
         sync.queue(message)
     }
 
-    private func beginStart(_ roundID: UUID) {
+    private func beginStart(_ round: Round) {
         guard requiresWatch else {
-            rounds.update(roundID) { $0.status = .starting }
-            started(roundID)
+            rounds.update(round.id) { $0.status = .starting }
+            started(round)
             return
         }
-        startStates[roundID] = .waiting
-        startTimers[roundID]?.invalidate()
-        startTimers[roundID] = Timer.scheduledTimer(withTimeInterval: startTimeout, repeats: false) { [weak self] _ in
+        let roundID = round.id
+        startState = .waiting
+        startTimer?.invalidate()
+        startTimer = Timer.scheduledTimer(withTimeInterval: startTimeout, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.startStates[roundID] == .waiting else { return }
+                guard let self, self.startState == .waiting else { return }
                 // The start is still sent again after this, until the user cancels. The
                 // phone can take a while to see a watch app it launched as reachable.
                 Log.rounds.error("Round \(roundID): watch did not confirm the start in time")
-                self.startStates[roundID] = .timedOut
+                self.startState = .timedOut
             }
         }
         launchWatchApp()
-        sendStart(roundID)
+        sendStart(round)
     }
 
-    private func sendStart(_ roundID: UUID) {
-        guard let round = rounds.round(roundID), round.status == .starting else { return }
+    private func sendStart(_ round: Round) {
+        guard round.status == .starting else { return }
         let course: Data
         do {
             course = try JSONEncoder().encode(round.courseSelection.trimmed).gzipCompressed()
         } catch {
-            Log.sync.error("Could not encode the course for round \(roundID): \(String(describing: error))")
+            Log.sync.error("Could not encode the course for round \(round.id): \(String(describing: error))")
             sync.syncError = String(localized: "Could not send the round to the watch.")
             return
         }
@@ -223,33 +231,27 @@ final class PhoneSync {
                                greenZone: greenZone(),
                                questionTimeout: questionTimeout(),
                                bag: bag().sent)
-        sync.send(.startRound(start), reply: { [weak self] reply in
-            switch reply {
-            case .startRoundAck(let ack): self?.started(ack.roundID)
-            case .startRoundRefused(let refused): self?.refused(refused)
-            case .startRoundChecking(let checking): self?.checking(checking.roundID)
-            default: break
-            }
-        }, failure: { [weak self] _ in
+        sync.send(.startRound(start), reply: { [weak self] in self?.receiveReply($0) }, failure: { [weak self] _ in
             // SyncService logs the failure. Sent again after a short wait, and when the watch
             // becomes reachable, until the watch confirms or the user cancels
-            self?.retryLater(roundID)
+            self?.retryLater()
         })
     }
 
-    /// Sends a failed start or end request again after `retryDelay`, while it is still needed.
-    private func retryLater(_ roundID: UUID) {
-        guard retryTimers[roundID] == nil else { return }
-        retryTimers[roundID] = Timer.scheduledTimer(withTimeInterval: retryDelay, repeats: false) { [weak self] _ in
+    /// Sends the round in progress's failed start or end request again after `retryDelay`, if
+    /// it is still needed then.
+    private func retryLater() {
+        guard retryTimer == nil else { return }
+        retryTimer = Timer.scheduledTimer(withTimeInterval: retryDelay, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.retryTimers[roundID] = nil
-                guard let round = self.rounds.round(roundID) else { return }
+                self.retryTimer = nil
+                guard let round = self.rounds.currentRound else { return }
                 switch round.status {
-                case .starting where self.isSendingStart(roundID):
-                    self.sendStart(roundID)
+                case .starting where self.isSendingStart:
+                    self.sendStart(round)
                 case .ending:
-                    self.sendEndRequest(roundID)
+                    self.sendEndRequest(round)
                 default:
                     break
                 }
@@ -257,54 +259,58 @@ final class PhoneSync {
         }
     }
 
-    private func started(_ roundID: UUID) {
-        guard rounds.round(roundID)?.status == .starting else { return }
-        stopWaiting(roundID)
-        Log.rounds.notice("Round \(roundID) active: watch confirmed")
-        rounds.update(roundID) { round in
+    private func started(_ round: Round) {
+        guard round.status == .starting else { return }
+        stopWaiting()
+        Log.rounds.notice("Round \(round.id) active: watch confirmed")
+        rounds.update(round.id) { round in
             round.status = .active
             round.resumedFromEnd = nil
         }
         // Holes without a pin show the green's center until a real pin is known
-        rounds.addCenterPins(roundID: roundID)
-        if let round = rounds.round(roundID) {
-            snapshots.updateContext(round)
-        }
+        rounds.addCenterPins(roundID: round.id)
+        snapshots.updateContext(round)
     }
 
     /// The watch is checking that it can record the round. The start goes again every
     /// `retryDelay`, and its reply brings the result.
-    private func checking(_ roundID: UUID) {
-        guard rounds.round(roundID)?.status == .starting, isSendingStart(roundID) else { return }
-        startTimers.removeValue(forKey: roundID)?.invalidate()
-        if startStates[roundID] != .checking {
-            Log.rounds.notice("Round \(roundID): watch is running its pre-round checks")
-            startStates[roundID] = .checking
+    private func checking(_ round: Round) {
+        guard round.status == .starting, isSendingStart else { return }
+        stopStartTimer()
+        if startState != .checking {
+            Log.rounds.notice("Round \(round.id): watch is running its pre-round checks")
+            startState = .checking
         }
-        retryLater(roundID)
+        retryLater()
     }
 
     /// The watch refused the round. It waits for the user to retry or cancel.
-    private func refused(_ refused: StartRoundRefused) {
-        guard rounds.round(refused.roundID)?.status == .starting else { return }
-        startTimers.removeValue(forKey: refused.roundID)?.invalidate()
-        switch refused.reason {
+    private func refused(_ round: Round, reason: StartRoundRefused.Reason) {
+        guard round.status == .starting else { return }
+        stopStartTimer()
+        switch reason {
         case .missingPermissions(let missing):
-            Log.rounds.error("Round \(refused.roundID): watch is missing \(missing.map(\.rawValue).joined(separator: ", "))")
-            startStates[refused.roundID] = .needsPermissions(missing)
+            Log.rounds.error("Round \(round.id): watch is missing \(missing.map(\.rawValue).joined(separator: ", "))")
+            startState = .needsPermissions(missing)
         case .versionMismatch(let watchVersion):
-            Log.rounds.error("Round \(refused.roundID): watch app is version \(watchVersion), this app \(self.version)")
-            startStates[refused.roundID] = .needsWatchUpdate(watchVersion: watchVersion)
+            Log.rounds.error("Round \(round.id): watch app is version \(watchVersion), this app \(self.version)")
+            startState = .needsWatchUpdate(watchVersion: watchVersion)
         case .checksFailed(let failures):
-            Log.rounds.error("Round \(refused.roundID): watch pre-round checks failed: \(failures.map(\.text).joined(separator: ", "))")
-            startStates[refused.roundID] = .checksFailed(failures)
+            Log.rounds.error("Round \(round.id): watch pre-round checks failed: \(failures.map(\.text).joined(separator: ", "))")
+            startState = .checksFailed(failures)
         }
     }
 
-    private func stopWaiting(_ roundID: UUID) {
-        startTimers.removeValue(forKey: roundID)?.invalidate()
-        retryTimers.removeValue(forKey: roundID)?.invalidate()
-        startStates.removeValue(forKey: roundID)
+    private func stopStartTimer() {
+        startTimer?.invalidate()
+        startTimer = nil
+    }
+
+    private func stopWaiting() {
+        stopStartTimer()
+        retryTimer?.invalidate()
+        retryTimer = nil
+        startState = nil
     }
 
     // MARK: - End
@@ -314,22 +320,21 @@ final class PhoneSync {
         guard let round = rounds.round(roundID) else { return }
         switch round.status {
         case .starting:
-            cancelStart(roundID)
+            cancelStart(round)
         case .active:
             Log.rounds.notice("Round \(roundID) ending on the phone")
+            let endedAt = Date()
             rounds.update(roundID) { round in
                 round.status = .ending
-                round.endedAt = Date()
+                round.endedAt = endedAt
             }
             guard requiresWatch else {
-                finish(roundID)
+                finish(round)
                 return
             }
-            sendEndRequest(roundID)
+            sendEndRequest(round)
             // The queued copy reaches the watch even if it is not running now
-            if let endedAt = rounds.round(roundID)?.endedAt {
-                sync.queue(.endRequest(EndRequest(roundID: roundID, endedAt: endedAt)))
-            }
+            sync.queue(.endRequest(EndRequest(roundID: roundID, endedAt: endedAt)))
         case .ending, .ended:
             break
         }
@@ -337,27 +342,24 @@ final class PhoneSync {
 
     /// Ends the round now, without waiting for the watch. Late records up to the end time are still kept.
     func forceEnd(_ roundID: UUID) {
-        guard rounds.round(roundID)?.status == .ending else { return }
+        guard let round = rounds.round(roundID), round.status == .ending else { return }
         Log.rounds.notice("Round \(roundID) force ended before the watch sent everything")
-        finish(roundID)
+        finish(round)
     }
 
-    private func sendEndRequest(_ roundID: UUID) {
-        guard let round = rounds.round(roundID), round.status == .ending, !round.endConfirmed,
-              let endedAt = round.endedAt else { return }
-        sync.send(.endRequest(EndRequest(roundID: roundID, endedAt: endedAt)), reply: { [weak self] reply in
-            if case .endAck(let ack) = reply {
-                self?.watchEnded(ack.roundID, lastSeq: ack.lastSeq)
-            }
-        }, failure: { [weak self] _ in
+    private func sendEndRequest(_ round: Round) {
+        guard round.status == .ending, !round.endConfirmed, let endedAt = round.endedAt else { return }
+        sync.send(.endRequest(EndRequest(roundID: round.id, endedAt: endedAt)),
+                  reply: { [weak self] in self?.receiveReply($0) },
+                  failure: { [weak self] _ in
             // SyncService logs the failure
-            self?.retryLater(roundID)
+            self?.retryLater()
         })
     }
 
     /// The watch has ended the round, and `lastSeq` is its last record.
-    private func watchEnded(_ roundID: UUID, lastSeq: Int?) {
-        rounds.update(roundID) { round in
+    private func watchEnded(_ round: Round, lastSeq: Int?) {
+        rounds.update(round.id) { round in
             if let lastSeq {
                 round.lastSeq = lastSeq
             }
@@ -366,21 +368,21 @@ final class PhoneSync {
         // Records past the watch's last one were dropped on the watch. Nil also means the
         // watch no longer knows the round, so nothing is removed then.
         if let lastSeq {
-            streams.truncate(roundID, to: lastSeq + 1)
+            streams.truncate(round.id, to: lastSeq + 1)
         }
-        finishIfComplete(roundID)
+        finishIfComplete(round)
     }
 
     /// An ending round is done once every record up to the watch's last one has arrived.
-    private func finishIfComplete(_ roundID: UUID) {
-        guard let round = rounds.round(roundID), round.status == .ending, round.endConfirmed,
-              receiver.have(for: roundID) > (round.lastSeq ?? -1) else { return }
-        finish(roundID)
+    private func finishIfComplete(_ round: Round) {
+        guard round.status == .ending, round.endConfirmed,
+              receiver.have(for: round.id) > (round.lastSeq ?? -1) else { return }
+        finish(round)
     }
 
-    private func finish(_ roundID: UUID) {
-        Log.rounds.notice("Round \(roundID) ended, \(self.receiver.have(for: roundID)) records")
-        rounds.update(roundID) { $0.end(at: Date()) }
+    private func finish(_ round: Round) {
+        Log.rounds.notice("Round \(round.id) ended, \(self.receiver.have(for: round.id)) records")
+        rounds.update(round.id) { $0.end(at: Date()) }
     }
 
     // MARK: - Import
@@ -405,7 +407,9 @@ final class PhoneSync {
             return .endAck(EndAck(roundID: end.roundID, lastSeq: nil))
         case .streamBatch(let batch):
             let ack = receiver.receive(batch)
-            finishIfComplete(batch.roundID)
+            if let round = rounds.round(batch.roundID) {
+                finishIfComplete(round)
+            }
             return .streamAck(ack)
         case .pins(let pins):
             snapshots.apply(pins)
@@ -413,17 +417,8 @@ final class PhoneSync {
         case .context(let context):
             snapshots.apply(context)
             return nil
-        case .startRoundAck(let ack):
-            started(ack.roundID)
-            return nil
-        case .startRoundRefused(let refused):
-            self.refused(refused)
-            return nil
-        case .startRoundChecking(let checking):
-            self.checking(checking.roundID)
-            return nil
-        case .endAck(let ack):
-            watchEnded(ack.roundID, lastSeq: ack.lastSeq)
+        case .startRoundAck, .startRoundRefused, .startRoundChecking, .endAck:
+            receiveReply(message)
             return nil
         case .puttSession(let notice):
             onPuttSession?(notice)
@@ -432,6 +427,23 @@ final class PhoneSync {
             return receiveStrokeChanges(changes)
         case .startRound, .cancelRound, .roundDeleted, .endRequest, .streamAck, .strokes, .settings, .chunk, .phoneSettings, .sendLog:
             return nil
+        }
+    }
+
+    /// The watch's answer to a start or an end request, as the reply to the request or as its
+    /// own message. One for a round the phone no longer has is dropped.
+    private func receiveReply(_ reply: SyncMessage) {
+        switch reply {
+        case .startRoundAck(let ack):
+            if let round = rounds.round(ack.roundID) { started(round) }
+        case .startRoundRefused(let refused):
+            if let round = rounds.round(refused.roundID) { self.refused(round, reason: refused.reason) }
+        case .startRoundChecking(let checking):
+            if let round = rounds.round(checking.roundID) { self.checking(round) }
+        case .endAck(let ack):
+            if let round = rounds.round(ack.roundID) { watchEnded(round, lastSeq: ack.lastSeq) }
+        default:
+            break
         }
     }
 
@@ -461,6 +473,7 @@ final class PhoneSync {
             return
         }
         Log.rounds.notice("Round \(end.roundID) ended on the watch")
+        let wasStarting = round.status == .starting
         rounds.update(end.roundID) { round in
             if round.status == .starting || round.status == .active {
                 round.status = .ending
@@ -469,29 +482,28 @@ final class PhoneSync {
                 round.endedAt = end.endedAt
             }
         }
-        if round.status == .starting {
-            stopWaiting(end.roundID)
+        if wasStarting {
+            stopWaiting()
         }
-        watchEnded(end.roundID, lastSeq: end.lastSeq)
+        watchEnded(round, lastSeq: end.lastSeq)
     }
 
     // MARK: - Reachability
 
     private func reachabilityChanged() {
         guard sync.transport.isReachable else { return }
-        for round in rounds.rounds {
-            switch round.status {
-            case .starting where isSendingStart(round.id):
-                sendStart(round.id)
-            case .active:
-                // Tells the watch where to continue, without waiting for its next fix
-                sync.send(.streamAck(receiver.ack(for: round.id)))
-            case .ending:
-                sendEndRequest(round.id)
-                sync.send(.streamAck(receiver.ack(for: round.id)))
-            default:
-                break
-            }
+        guard let round = rounds.currentRound else { return }
+        switch round.status {
+        case .starting where isSendingStart:
+            sendStart(round)
+        case .active:
+            // Tells the watch where to continue, without waiting for its next fix
+            sync.send(.streamAck(receiver.ack(for: round.id)))
+        case .ending:
+            sendEndRequest(round)
+            sync.send(.streamAck(receiver.ack(for: round.id)))
+        default:
+            break
         }
     }
 }

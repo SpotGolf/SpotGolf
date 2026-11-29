@@ -27,7 +27,7 @@ final class RoundTracker {
 
         rounds.addListener { [weak self] event in
             guard let self, case .roundsChanged = event else { return }
-            roundsChanged(self.rounds.rounds)
+            roundsChanged()
         }
         location.addLocationListener { [weak self] in self?.locationChanged($0) }
 
@@ -37,7 +37,7 @@ final class RoundTracker {
             Self.endActivity(id: old.id)
         }
         // A round already active at launch
-        roundsChanged(rounds.rounds)
+        roundsChanged()
     }
 
     /// An activity can only be started with the app open, so one that could not start is
@@ -48,8 +48,8 @@ final class RoundTracker {
 
     // MARK: - Round
 
-    private func roundsChanged(_ all: [Round]) {
-        let active = all.first(where: \.isActive)
+    private func roundsChanged() {
+        let active = rounds.activeRound
         if active?.id != trackedRoundID {
             if trackedRoundID != nil {
                 stopTracking()

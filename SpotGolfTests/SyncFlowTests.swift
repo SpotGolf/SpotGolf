@@ -38,12 +38,21 @@ final class SyncFlowTests: XCTestCase {
         let id = pair.startRound()
 
         XCTAssertEqual(phoneRound(id)?.status, .active)
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
         let watch = try XCTUnwrap(watchRound(id))
         XCTAssertEqual(watch.status, .active)
         XCTAssertEqual(watch.course.name, "Test Course")
         XCTAssertEqual(watch.playingHoleIndex, 0)
         XCTAssertEqual(pair.watchAppLaunches, 1)
+    }
+
+    func testStartWithARoundInProgressAddsNoRound() {
+        let id = pair.startRound()
+
+        let second = pair.phone.startRound(courseSelection: .test)
+
+        XCTAssertEqual(second, id)
+        XCTAssertEqual(pair.phoneRounds.rounds.count, 1)
     }
 
     func testStartWaitsForUnreachableWatchThenSendsWhenReachable() {
@@ -52,7 +61,7 @@ final class SyncFlowTests: XCTestCase {
         let id = pair.startRound()
 
         XCTAssertEqual(phoneRound(id)?.status, .starting)
-        XCTAssertEqual(pair.phone.startStates[id], .waiting)
+        XCTAssertEqual(pair.phone.startState, .waiting)
         XCTAssertNil(watchRound(id))
 
         pair.setReachable(true)
@@ -69,7 +78,7 @@ final class SyncFlowTests: XCTestCase {
 
         let timedOut = expectation(description: "start timed out")
         Task { @MainActor in
-            while pair.phone.startStates[id] != .timedOut {
+            while pair.phone.startState != .timedOut {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             timedOut.fulfill()
@@ -81,7 +90,7 @@ final class SyncFlowTests: XCTestCase {
         pair.setReachable(true)
 
         XCTAssertEqual(phoneRound(id)?.status, .active)
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
         XCTAssertEqual(pair.watchAppLaunches, 1)
     }
 
@@ -94,7 +103,7 @@ final class SyncFlowTests: XCTestCase {
 
         let timedOut = expectation(description: "start timed out")
         Task { @MainActor in
-            while pair.phone.startStates[id] != .timedOut {
+            while pair.phone.startState != .timedOut {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             timedOut.fulfill()
@@ -125,7 +134,7 @@ final class SyncFlowTests: XCTestCase {
 
         let timedOut = expectation(description: "start timed out")
         Task { @MainActor in
-            while pair.phone.startStates[id] != .timedOut {
+            while pair.phone.startState != .timedOut {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             timedOut.fulfill()
@@ -134,7 +143,7 @@ final class SyncFlowTests: XCTestCase {
 
         pair.phone.retryStart(id)
         XCTAssertEqual(pair.watchAppLaunches, 2)
-        XCTAssertEqual(pair.phone.startStates[id], .waiting)
+        XCTAssertEqual(pair.phone.startState, .waiting)
 
         pair.setReachable(true)
         XCTAssertEqual(phoneRound(id)?.status, .active)
@@ -148,7 +157,7 @@ final class SyncFlowTests: XCTestCase {
 
         let timedOut = expectation(description: "start timed out")
         Task { @MainActor in
-            while pair.phone.startStates[id] != .timedOut {
+            while pair.phone.startState != .timedOut {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             timedOut.fulfill()
@@ -175,7 +184,7 @@ final class SyncFlowTests: XCTestCase {
 
         XCTAssertEqual(watchRound(id)?.status, .active)
         XCTAssertEqual(phoneRound(id)?.status, .active)
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
     }
 
     func testWatchOnAnotherVersionRefusesTheRound() {
@@ -184,21 +193,21 @@ final class SyncFlowTests: XCTestCase {
         let id = pair.startRound()
 
         XCTAssertEqual(phoneRound(id)?.status, .starting)
-        XCTAssertEqual(pair.phone.startStates[id], .needsWatchUpdate(watchVersion: "0.4.0"))
+        XCTAssertEqual(pair.phone.startState, .needsWatchUpdate(watchVersion: "0.4.0"))
         XCTAssertNil(watchRound(id))
     }
 
     func testRetryAfterUpdatingTheWatchStartsTheRound() {
         pair.watch.version = "0.4.0"
         let id = pair.startRound()
-        XCTAssertEqual(pair.phone.startStates[id], .needsWatchUpdate(watchVersion: "0.4.0"))
+        XCTAssertEqual(pair.phone.startState, .needsWatchUpdate(watchVersion: "0.4.0"))
 
         pair.watch.version = pair.phone.version
         pair.phone.retryStart(id)
 
         XCTAssertEqual(phoneRound(id)?.status, .active)
         XCTAssertEqual(watchRound(id)?.status, .active)
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
     }
 
     func testVersionIsCheckedBeforeTheChecks() {
@@ -207,7 +216,7 @@ final class SyncFlowTests: XCTestCase {
 
         let id = pair.startRound()
 
-        XCTAssertEqual(pair.phone.startStates[id], .needsWatchUpdate(watchVersion: "0.4.0"))
+        XCTAssertEqual(pair.phone.startState, .needsWatchUpdate(watchVersion: "0.4.0"))
         XCTAssertEqual(checks.runs, 0)
     }
 
@@ -217,7 +226,7 @@ final class SyncFlowTests: XCTestCase {
         let id = pair.startRound()
 
         XCTAssertEqual(phoneRound(id)?.status, .starting)
-        XCTAssertEqual(pair.phone.startStates[id], .needsPermissions([.motion, .health]))
+        XCTAssertEqual(pair.phone.startState, .needsPermissions([.motion, .health]))
         XCTAssertNil(watchRound(id))
         XCTAssertFalse(pair.watchStreams.hasStream(for: id))
     }
@@ -225,7 +234,7 @@ final class SyncFlowTests: XCTestCase {
     func testRetryAfterGrantingPermissionsStartsTheRound() {
         let checks = FakeChecks(on: pair.watch, result: .failed(.missingPermissions([.location])))
         let id = pair.startRound()
-        XCTAssertEqual(pair.phone.startStates[id], .needsPermissions([.location]))
+        XCTAssertEqual(pair.phone.startState, .needsPermissions([.location]))
 
         // A refused round waits for the user, even when the watch comes back in range
         checks.result = .passed
@@ -237,7 +246,7 @@ final class SyncFlowTests: XCTestCase {
 
         XCTAssertEqual(phoneRound(id)?.status, .active)
         XCTAssertEqual(watchRound(id)?.status, .active)
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
     }
 
     func testRefusedStartDoesNotTimeOut() {
@@ -248,7 +257,7 @@ final class SyncFlowTests: XCTestCase {
 
         waitPast(0.15)
 
-        XCTAssertEqual(pair.phone.startStates[id], .needsPermissions([.motion]))
+        XCTAssertEqual(pair.phone.startState, .needsPermissions([.motion]))
     }
 
     func testRoundAlreadyRecordingIsConfirmedWithoutChecks() {
@@ -271,7 +280,7 @@ final class SyncFlowTests: XCTestCase {
 
         let id = pair.startRound()
 
-        XCTAssertEqual(pair.phone.startStates[id], .checking)
+        XCTAssertEqual(pair.phone.startState, .checking)
         XCTAssertNil(watchRound(id), "the watch takes the round only once the checks pass")
         XCTAssertEqual(checks.runs, 1)
 
@@ -279,7 +288,7 @@ final class SyncFlowTests: XCTestCase {
 
         XCTAssertEqual(phoneRound(id)?.status, .active)
         XCTAssertEqual(watchRound(id)?.status, .active)
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
     }
 
     func testFailedChecksRefuseWithWhatFailedAndRetryRunsThemAgain() {
@@ -289,7 +298,7 @@ final class SyncFlowTests: XCTestCase {
 
         checks.finish(id, .failed(.checksFailed(failures)))
 
-        XCTAssertEqual(pair.phone.startStates[id], .checksFailed(failures))
+        XCTAssertEqual(pair.phone.startState, .checksFailed(failures))
         XCTAssertEqual(phoneRound(id)?.status, .starting)
         XCTAssertNil(watchRound(id))
 
@@ -308,7 +317,7 @@ final class SyncFlowTests: XCTestCase {
 
         waitPast(0.15)
 
-        XCTAssertEqual(pair.phone.startStates[id], .checking)
+        XCTAssertEqual(pair.phone.startState, .checking)
         let starts = pair.phoneTransport.sentMessages { if case .startRound = $0 { return true } else { return nil } }.count
         XCTAssertGreaterThan(starts, 2)
         XCTAssertEqual(checks.runs, 1, "a start while the checks run does not start them again")
@@ -324,7 +333,7 @@ final class SyncFlowTests: XCTestCase {
         checks.finish(id, .passed)
         pair.watchTransport.dropsSends = false
         XCTAssertEqual(watchRound(id)?.status, .active)
-        XCTAssertEqual(pair.phone.startStates[id], .checking)
+        XCTAssertEqual(pair.phone.startState, .checking)
 
         let active = expectation(description: "round active")
         Task { @MainActor in
@@ -375,7 +384,7 @@ final class SyncFlowTests: XCTestCase {
 
         XCTAssertNil(phoneRound(id))
         XCTAssertNil(watchRound(id))
-        XCTAssertNil(pair.phone.startStates[id])
+        XCTAssertNil(pair.phone.startState)
     }
 
     func testCancelReachesWatchThroughQueueWhenUnreachable() {

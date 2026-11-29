@@ -11,7 +11,7 @@ struct RoundSyncBanner: View {
     var body: some View {
         switch round.status {
         case .starting:
-            if case .needsPermissions(let missing) = services.phoneSync.startStates[round.id] {
+            if case .needsPermissions(let missing) = services.phoneSync.startState {
                 // The watch shares the phone's permissions, so they are changed in Settings here;
                 // the microphone is granted on the watch, where Settings here cannot reach
                 banner(Text(missingText(missing))) {
@@ -28,7 +28,7 @@ struct RoundSyncBanner: View {
                     Button("Cancel", role: .destructive) { services.phoneSync.cancelStart(round.id) }
                         .accessibilityIdentifier("CancelStart")
                 }
-            } else if case .needsWatchUpdate(let watchVersion) = services.phoneSync.startStates[round.id] {
+            } else if case .needsWatchUpdate(let watchVersion) = services.phoneSync.startState {
                 let phoneVersion = services.phoneSync.version
                 banner(Text("Install SpotGolf \(phoneVersion) on your Apple Watch. The watch has \(watchVersion).")) {
                     Button("Retry") { services.phoneSync.retryStart(round.id) }
@@ -36,19 +36,19 @@ struct RoundSyncBanner: View {
                     Button("Cancel", role: .destructive) { services.phoneSync.cancelStart(round.id) }
                         .accessibilityIdentifier("CancelStart")
                 }
-            } else if case .checksFailed(let failures) = services.phoneSync.startStates[round.id] {
+            } else if case .checksFailed(let failures) = services.phoneSync.startState {
                 banner(Text(checksFailedText(failures))) {
                     Button("Retry") { services.phoneSync.retryStart(round.id) }
                         .accessibilityIdentifier("RetryStart")
                     Button("Cancel", role: .destructive) { services.phoneSync.cancelStart(round.id) }
                         .accessibilityIdentifier("CancelStart")
                 }
-            } else if services.phoneSync.startStates[round.id] == .checking {
+            } else if services.phoneSync.startState == .checking {
                 banner(Text("Checking the watch…"), showsProgress: true) {
                     Button("Cancel", role: .destructive) { services.phoneSync.cancelStart(round.id) }
                         .accessibilityIdentifier("CancelStart")
                 }
-            } else if services.phoneSync.startStates[round.id] == .timedOut {
+            } else if services.phoneSync.startState == .timedOut {
                 banner(Text("The watch has not responded yet. Still trying."), showsProgress: true) {
                     Button("Retry") { services.phoneSync.retryStart(round.id) }
                         .accessibilityIdentifier("RetryStart")

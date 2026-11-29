@@ -2,12 +2,16 @@ import Foundation
 import Observation
 import os
 
-/// Shares pins with other golfers on the same course. When a round starts or resumes, whether it
+/// Shares the active round's pins with other golfers on the same course. Only one round is
+/// active at a time. When a round starts or resumes, whether it
 /// shares pins is decided once: only with an iCloud account and "Share Pin Locations" on. A
 /// sharing round fetches the day's shared pins then, and again each time the display moves past
 /// the furthest hole shown, the end of a hole, and uploads the pins the player sets on either
-/// device from then on, never ones set while the round was not sharing. Nothing is tried again:
-/// a failed fetch or upload is only logged. See plans/2026-10-06-shared-pins.md.
+/// device from then on, never ones set while the round was not sharing. A failed fetch or upload
+/// is only logged, not tried again. See plans/2026-10-06-shared-pins.md.
+///
+/// A sharing round also holds a subscription for its course and day, so a pin another golfer
+/// saves is pushed to the phone, which then fetches. See plans/2026-11-28-pin-push.md.
 @MainActor
 @Observable
 final class PinShareCoordinator {
@@ -17,13 +21,28 @@ final class PinShareCoordinator {
     private let now: () -> Date
     private var checkScheduled = false
 
-    /// Per active round, the furthest hole shown.
-    private var furthestHole: [UUID: Int] = [:]
-    /// Per active round that shares pins, when it started sharing. Missing for a round that does
-    /// not share, and while the iCloud account is checked.
-    private var sharingSince: [UUID: Date] = [:]
-    /// Per round and hole, the time of the set pin last uploaded.
-    private var uploads: [UUID: [Int: Date]] = [:]
+    /// The active round, as of the last check. Nil with no active round.
+    private var roundID: UUID?
+    /// The furthest hole the active round has shown.
+    private var furthestHole = 0
+    /// When the active round started sharing. Nil for a round that does not share, and while
+    /// the iCloud account is checked.
+    private var sharingSince: Date?
+    /// Per hole of the active round, the time of the set pin last uploaded.
+    private var uploads: [Int: Date] = [:]
+
+    /// The push subscription the phone holds.
+    private enum Subscription: Equatable {
+        /// Not known yet: no change to it has succeeded since launch, and one may be left from
+        /// before.
+        case unknown
+        case none
+        case on(courseID: UUID, courseDate: String)
+    }
+    private var subscription = Subscription.unknown
+    /// True while a round's sharing is being decided, when the subscription it needs is not
+    /// known yet.
+    private var isDeciding = false
 
     init(rounds: RoundStore, sharing: PinSharing, sharesPins: @escaping () -> Bool, now: @escaping () -> Date = Date.init) {
         self.rounds = rounds
@@ -49,28 +68,39 @@ final class PinShareCoordinator {
         }
     }
 
-    /// Starts sharing for rounds that just started or resumed, fetches at the end of a hole, and
-    /// uploads new pins. Returns once all of it is done.
+    /// Starts sharing for a round that just started or resumed, fetches at the end of a hole,
+    /// uploads new pins, and keeps the push subscription in step. Returns once all of it is done.
     func check() async {
-        let active = rounds.rounds.filter(\.isActive)
-        // A round that ends and resumes starts over
-        furthestHole = furthestHole.filter { id, _ in active.contains { $0.id == id } }
-        sharingSince = sharingSince.filter { id, _ in active.contains { $0.id == id } }
-        for round in active {
-            let shown = round.displayHoleIndex
-            if let furthest = furthestHole[round.id] {
-                if shown > furthest {
-                    furthestHole[round.id] = shown
-                    await fetch(round.id)
-                }
-            } else {
-                furthestHole[round.id] = shown
-                await decideSharing(round.id)
-            }
-            if let round = rounds.round(round.id) {
-                await upload(round)
-            }
+        guard let round = rounds.activeRound else {
+            // A round that ends and resumes starts over
+            roundID = nil
+            sharingSince = nil
+            await updateSubscription()
+            return
         }
+        let shown = round.displayHoleIndex
+        if round.id != roundID {
+            roundID = round.id
+            furthestHole = shown
+            sharingSince = nil
+            uploads = [:]
+            isDeciding = true
+            await decideSharing(round.id)
+            isDeciding = false
+        } else if shown > furthestHole {
+            furthestHole = shown
+            await fetch(round.id)
+        }
+        if let round = rounds.round(round.id) {
+            await upload(round)
+        }
+        await updateSubscription()
+    }
+
+    /// A pin on the course was saved: the push of the subscription arrived.
+    func pushed() async {
+        guard let roundID else { return }
+        await fetch(roundID)
     }
 
     /// Decides once whether a round that just started or resumed shares pins, and fetches if it does.
@@ -79,15 +109,16 @@ final class PinShareCoordinator {
         let startedAt = now()
         let shares = switchedOn ? await sharing.isAccountAvailable() : false
         Log.pins.notice("Round \(roundID) \(shares ? "shares" : "does not share") pins")
-        guard shares else { return }
-        sharingSince[roundID] = startedAt
+        // The round may have ended while the account was checked
+        guard shares, roundID == self.roundID else { return }
+        sharingSince = startedAt
         await fetch(roundID)
     }
 
     // MARK: - Fetch
 
     private func fetch(_ roundID: UUID) async {
-        guard sharingSince[roundID] != nil, let round = rounds.round(roundID) else { return }
+        guard sharingSince != nil, roundID == self.roundID, let round = rounds.round(roundID) else { return }
         do {
             let shared = try await sharing.fetch(courseID: round.course.id, courseDate: SharedPin.courseDate(for: now()))
             if let round = rounds.round(roundID) {
@@ -98,14 +129,39 @@ final class PinShareCoordinator {
         }
     }
 
+    // MARK: - Subscription
+
+    /// Subscribes while the active round shares pins, for its course and today, and unsubscribes
+    /// otherwise. A failed change is tried again at the next check.
+    private func updateSubscription() async {
+        guard !isDeciding else { return }
+        var wanted = Subscription.none
+        if sharingSince != nil, let round = rounds.activeRound, round.id == roundID {
+            wanted = .on(courseID: round.course.id, courseDate: SharedPin.courseDate(for: now()))
+        }
+        guard wanted != subscription else { return }
+        // Set first, so a check that runs meanwhile does not make the same change
+        subscription = wanted
+        do {
+            if case .on(let courseID, let courseDate) = wanted {
+                try await sharing.subscribe(courseID: courseID, courseDate: courseDate)
+            } else {
+                try await sharing.unsubscribe()
+            }
+        } catch {
+            Log.pins.error("Could not change the pin subscription: \(String(describing: error))")
+            subscription = .unknown
+        }
+    }
+
     // MARK: - Upload
 
     private func upload(_ round: Round) async {
-        guard let since = sharingSince[round.id] else { return }
+        guard let since = sharingSince, round.id == roundID else { return }
         for (index, pin) in round.pins.enumerated() {
-            guard let pin, pin.source == .set, pin.setAt >= since, uploads[round.id]?[index] != pin.setAt,
+            guard let pin, pin.source == .set, pin.setAt >= since, uploads[index] != pin.setAt,
                   let shared = round.sharedPin(for: pin, holeIndex: index) else { continue }
-            uploads[round.id, default: [:]][index] = pin.setAt
+            uploads[index] = pin.setAt
             do {
                 try await sharing.upload(shared)
             } catch {

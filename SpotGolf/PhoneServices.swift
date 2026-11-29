@@ -122,6 +122,11 @@ final class PhoneServices {
         if options.needsAppUpdate {
             cloudSync.showUpdateNotice()
         }
+        if !isUITesting {
+            // CloudKit's silent pushes: rounds changed on other phones for iCloud sync, and
+            // pins other golfers saved on the course being played
+            UIApplication.shared.registerForRemoteNotifications()
+        }
         setCloudSync(UserDefaults.standard.bool(forKey: SettingsKey.iCloudSync))
     }
 
@@ -139,10 +144,6 @@ final class PhoneServices {
     /// Starts or stops iCloud sync, for the iCloud Sync setting.
     func setCloudSync(_ enabled: Bool) {
         guard allowsCloudSync else { return }
-        if enabled {
-            // CloudKit tells the engine about changes from other phones with a silent push
-            UIApplication.shared.registerForRemoteNotifications()
-        }
         cloudSync.setEnabled(enabled)
     }
 
