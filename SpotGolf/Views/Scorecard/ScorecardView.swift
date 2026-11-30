@@ -104,9 +104,12 @@ struct ScorecardView: View {
     private func card(_ round: Round) -> some View {
         let rows = rows(round)
         let holeCount = round.lastHoleIndex + 1
-        // Columns run in nine order (hole 1 first) whatever hole a shotgun start began on; each
-        // column holds the hole's playing-order index
-        let byNumber = (1...holeCount).map { round.courseSelection.playIndex(ofHoleNumber: $0) }
+        // Columns run in nine order (lowest hole number first) whatever hole the round started on;
+        // each column holds the hole's playing-order index
+        let firstNumber = round.courseSelection.firstHoleNumber
+        let byNumber = (0..<holeCount).map { round.courseSelection.playIndex(ofHoleNumber: firstNumber + $0) }
+        // A round on the back nine alone has only the In nine
+        let firstNine = firstNumber > 1 ? 1 : 0
         let nines = stride(from: 0, to: holeCount, by: 9).map { Array(byNumber[$0..<min($0 + 9, holeCount)]) }
         return HStack(spacing: 0) {
             column(rows, width: Self.titleWidth, isHeader: true) { row in
@@ -114,7 +117,8 @@ struct ScorecardView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
-                    ForEach(Array(nines.enumerated()), id: \.offset) { nine, holes in
+                    ForEach(Array(nines.enumerated()), id: \.offset) { offset, holes in
+                        let nine = offset + firstNine
                         ForEach(holes, id: \.self) { index in
                             Button {
                                 showHole(index)

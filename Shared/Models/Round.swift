@@ -159,7 +159,7 @@ final class Round {
         displayHole.holeIndex
     }
 
-    /// The display hole's number: its place in nine order, which a shotgun start does not change.
+    /// The display hole's number: its place in nine order, whatever hole the round started on.
     var displayHoleNumber: Int {
         holeNumber(at: displayHoleIndex)
     }

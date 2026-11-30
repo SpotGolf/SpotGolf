@@ -106,11 +106,7 @@ struct RoundSetup: Equatable {
 
     /// The two nines of an 18-hole course, front first.
     private var frontAndBack: [Int] {
-        let names = course.subCourses.map { $0.name.lowercased() }
-        if let front = names.firstIndex(of: "front"), let back = names.firstIndex(of: "back") {
-            return [front, back]
-        }
-        return [0, 1]
+        course.frontAndBack.map { [$0.front, $0.back] } ?? []
     }
 
     private func holes(inNine index: Int) -> Int {
@@ -140,7 +136,8 @@ struct RoundSetup: Equatable {
             if holeCount == 18 {
                 return CourseSelection(course: course, selectedSubCourseIndices: nines, startHoleIndex: start)
             }
-            // 9 holes: the starting hole picks the nine, and the round stays on it
+            // 9 holes: the starting hole picks the nine, and the round stays on it. The back
+            // nine alone keeps its holes as 10 to 18
             let frontHoles = holes(inNine: nines[0])
             return start < frontHoles
                 ? CourseSelection(course: course, selectedSubCourseIndices: [nines[0]], startHoleIndex: start)

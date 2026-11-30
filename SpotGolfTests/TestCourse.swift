@@ -3,6 +3,7 @@ import CourseDataSwift
 
 extension CourseSelection {
     /// An 18-hole course with no map features, for tests that need a round but not its geometry.
+    /// Each nine numbers its holes 1 to 9, as the real course data does.
     static let test = CourseSelection(
         course: Course(
             name: "Test Course",
@@ -11,7 +12,7 @@ extension CourseSelection {
                                      coordinate: Coordinate(lat: 39.0, lon: -105.0)),
             subCourses: [
                 SubCourse(name: "Front", holes: (1...9).map { Hole(number: $0, par: 4) }),
-                SubCourse(name: "Back", holes: (10...18).map { Hole(number: $0, par: 4) })
+                SubCourse(name: "Back", holes: (1...9).map { Hole(number: $0, par: 4) })
             ]
         ),
         selectedSubCourseIndices: [0, 1]

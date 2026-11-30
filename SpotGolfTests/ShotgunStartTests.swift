@@ -15,7 +15,7 @@ final class ShotgunStartTests: XCTestCase {
     func testPlayOrderStartsAtTheStartingHoleAndWraps() {
         let shotgun = selection(start: 8)
 
-        XCTAssertEqual(shotgun.orderedHoles.map(\.number), Array(9...18) + Array(1...8))
+        XCTAssertEqual(shotgun.orderedHoles.map(\.number), [9] + Array(1...9) + Array(1...8))
         XCTAssertEqual(shotgun.holeCount, 18)
         XCTAssertEqual(shotgun.startIndex, 8)
     }
@@ -35,11 +35,42 @@ final class ShotgunStartTests: XCTestCase {
     }
 
     func testOneNineWrapsAtNine() {
+        let frontOnly = selection([0], start: 4)
+
+        XCTAssertEqual(frontOnly.orderedHoles.map(\.number), [5, 6, 7, 8, 9, 1, 2, 3, 4])
+        XCTAssertEqual(frontOnly.holeNumber(at: 0), 5)
+        XCTAssertEqual(frontOnly.holeNumber(at: 8), 4)
+    }
+
+    func testTheBackNineAloneIsHolesTenToEighteen() {
         let backOnly = selection([1], start: 4)
 
-        XCTAssertEqual(backOnly.orderedHoles.map(\.number), [14, 15, 16, 17, 18, 10, 11, 12, 13])
-        XCTAssertEqual(backOnly.holeNumber(at: 0), 5)
-        XCTAssertEqual(backOnly.holeNumber(at: 8), 4)
+        XCTAssertEqual(backOnly.holeCount, 9)
+        XCTAssertEqual(backOnly.firstHoleNumber, 10)
+        XCTAssertEqual(backOnly.holeKey(at: 0)?.subCourse, "Back")
+        XCTAssertEqual(backOnly.holeKey(at: 0)?.number, 5)
+        XCTAssertEqual((0..<9).map(backOnly.holeNumber(at:)), [14, 15, 16, 17, 18, 10, 11, 12, 13])
+        for number in 10...18 {
+            XCTAssertEqual(backOnly.holeNumber(at: backOnly.playIndex(ofHoleNumber: number)), number)
+        }
+        // The trimmed copy the watch gets has one nine, and still knows its holes are 10 to 18
+        for copy in [backOnly.trimmed, backOnly.with(tee: "Blue"), backOnly.trimmed.with(tee: "Blue")] {
+            XCTAssertEqual((0..<9).map(copy.holeNumber(at:)), [14, 15, 16, 17, 18, 10, 11, 12, 13])
+        }
+        XCTAssertEqual(selection([0], start: 0).firstHoleNumber, 1)
+    }
+
+    func testTwoNinesKeepTheirNumbersWhenTheBackIsPickedFirst() {
+        let backFirst = selection([1, 0], start: 0)
+
+        XCTAssertEqual(backFirst.selectedSubCourseIndices, [0, 1])
+        XCTAssertEqual(backFirst.startIndex, 9)
+        XCTAssertEqual(backFirst.holeKey(at: 0)?.subCourse, "Back")
+        XCTAssertEqual((0..<18).map(backFirst.holeNumber(at:)), Array(10...18) + Array(1...9))
+        XCTAssertEqual(backFirst, selection(start: 9))
+        // Its third hole is hole 12, which is where a start there begins
+        XCTAssertEqual(selection([1, 0], start: 2), selection(start: 11))
+        XCTAssertEqual(selection([1, 0], start: 9), selection(start: 0))
     }
 
     func testHoleKeysStayWithTheirHoles() {
@@ -48,15 +79,15 @@ final class ShotgunStartTests: XCTestCase {
         XCTAssertEqual(shotgun.holeKey(at: 0)?.subCourse, "Front")
         XCTAssertEqual(shotgun.holeKey(at: 0)?.number, 9)
         XCTAssertEqual(shotgun.holeKey(at: 10)?.number, 1)
-        XCTAssertEqual(shotgun.holeIndex(subCourse: "Front", number: 1), 10)
-        XCTAssertEqual(shotgun.holeIndex(subCourse: "Back", number: 18), 9)
+        XCTAssertEqual(shotgun.holeIndexes(subCourse: "Front", number: 1), [10])
+        XCTAssertEqual(shotgun.holeIndexes(subCourse: "Back", number: 9), [9])
     }
 
     func testHoleOneAndOutOfRangeStartsPlayInNineOrder() {
         for start in [0, -1, 18, 40] {
             let plain = selection(start: start)
             XCTAssertEqual(plain.startIndex, 0)
-            XCTAssertEqual(plain.orderedHoles.map(\.number), Array(1...18))
+            XCTAssertEqual(plain.orderedHoles.map(\.number), Array(1...9) + Array(1...9))
             XCTAssertEqual(plain.holeNumber(at: 4), 5)
         }
     }

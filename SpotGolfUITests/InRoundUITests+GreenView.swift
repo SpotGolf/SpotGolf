@@ -41,6 +41,8 @@ extension InRoundUITests {
             tapMapMenuItem("GreenView")
             XCTAssertTrue(flame.waitToExist(), "Green View should have the flame button")
             XCTAssertTrue(mapMenu.waitToVanish(), "The dot menu should be hidden in Green View")
+            // The closing dot menu covers the flame's spot and takes a tap made too soon
+            XCTAssertTrue(UIWait.until { flame.isHittable }, "The flame button should be clear to tap")
         }
 
         openGreenView()

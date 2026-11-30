@@ -112,12 +112,15 @@ final class RoundSetupTests: XCTestCase {
         XCTAssertEqual(setup.selection.selectedSubCourseIndices, [1])
         XCTAssertEqual(setup.selection.startIndex, 0)
         XCTAssertEqual(setup.selection.holeCount, 9)
+        // The back nine keeps its numbers
+        XCTAssertEqual((0..<9).map(setup.selection.holeNumber(at:)), Array(10...18))
 
         setup.startsOnAnyHole = true
         setup.startingHole = 14
         XCTAssertEqual(setup.startingHoleRange, 1...18)
         XCTAssertEqual(setup.selection.selectedSubCourseIndices, [1])
         XCTAssertEqual(setup.selection.startIndex, 4)
+        XCTAssertEqual(setup.selection.holeNumber(at: 0), 14)
 
         setup.startingHole = 5
         XCTAssertEqual(setup.selection.selectedSubCourseIndices, [0])

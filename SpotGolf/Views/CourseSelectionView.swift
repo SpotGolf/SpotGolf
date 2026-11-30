@@ -25,7 +25,7 @@ struct CourseSelectionView: View {
     /// The course is picked, and these are the answers to the holes, nines and starting hole.
     @State private var setup: RoundSetup?
     /// The holes are picked and the tee is next.
-    @State private var nines: CourseSelection?
+    @State private var holes: CourseSelection?
     @State private var isLoading = false
     @State private var errorMessage: String?
 
@@ -44,13 +44,13 @@ struct CourseSelectionView: View {
     }
 
     private var isOnCourseList: Bool {
-        nines == nil && setup == nil
+        holes == nil && setup == nil
     }
 
     private var steps: some View {
         Group {
-            if let nines {
-                teeSelectionView(nines)
+            if let holes {
+                teeSelectionView(holes)
             } else if let setup {
                 roundSetupView(Binding(get: { self.setup ?? setup }, set: { self.setup = $0 }))
             } else {
@@ -63,7 +63,7 @@ struct CourseSelectionView: View {
         .onDisappear {
             showsCourseList?.wrappedValue = false
         }
-        .navigationTitle(nines != nil ? "Select Tee" : setup != nil ? "Select Holes" : "Select Course")
+        .navigationTitle(holes != nil ? "Select Tee" : setup != nil ? "Select Holes" : "Select Course")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // Back is at the bottom of the holes and tee steps, where Next is
@@ -113,7 +113,7 @@ struct CourseSelectionView: View {
 
     /// From the tees back to the holes.
     private func backFromTees() {
-        nines = nil
+        holes = nil
     }
 
     // MARK: - Course List (Phase 1)
@@ -318,29 +318,29 @@ struct CourseSelectionView: View {
             stepButtons(back: backToCourses,
                         next: (title: !course.tees.isEmpty ? "Next" : onCourseSelected == nil ? "Start Round" : "Select",
                                isDisabled: !setup.wrappedValue.isComplete,
-                               action: { selectNines(setup.wrappedValue.selection) }))
+                               action: { selectHoles(setup.wrappedValue.selection) }))
         }
     }
 
     // MARK: - Tee Selection (Phase 3)
 
-    private func teeSelectionView(_ nines: CourseSelection) -> some View {
+    private func teeSelectionView(_ holes: CourseSelection) -> some View {
         List {
             Section {
-                ForEach(nines.teeNames, id: \.self) { tee in
+                ForEach(holes.teeNames, id: \.self) { tee in
                     Button {
-                        select(nines.with(tee: tee))
+                        select(holes.with(tee: tee))
                     } label: {
                         HStack {
                             Circle()
-                                .fill(Color(hex: nines.teeColor(tee)))
+                                .fill(Color(hex: holes.teeColor(tee)))
                                 .overlay(Circle().stroke(Color.secondary.opacity(0.5), lineWidth: 1))
                                 .frame(width: 20, height: 20)
                             Text(tee)
                                 .font(.headline)
                                 .foregroundStyle(.primary)
                             Spacer()
-                            if let yards = totalYards(nines, tee: tee) {
+                            if let yards = totalYards(holes, tee: tee) {
                                 Text("\(yards) yds")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
@@ -359,18 +359,18 @@ struct CourseSelectionView: View {
     }
 
     /// The yards of the picked holes from `tee`, or nil when a hole has none from it.
-    private func totalYards(_ nines: CourseSelection, tee: String) -> Int? {
-        let yards = nines.orderedHoles.map { CourseSelection.yards(of: $0, tee: tee) }
+    private func totalYards(_ holes: CourseSelection, tee: String) -> Int? {
+        let yards = holes.orderedHoles.map { CourseSelection.yards(of: $0, tee: tee) }
         guard !yards.isEmpty, !yards.contains(nil) else { return nil }
         return yards.compactMap { $0 }.reduce(0, +)
     }
 
     /// Goes on to the tee, or picks the course when it has no tees.
-    private func selectNines(_ selection: CourseSelection) {
+    private func selectHoles(_ selection: CourseSelection) {
         if selection.teeNames.isEmpty {
             select(selection)
         } else {
-            nines = selection
+            holes = selection
         }
     }
 

@@ -9,18 +9,49 @@ struct CourseSelection: Codable, Equatable, Sendable {
     /// A shotgun start: the 0-based place in nine order of the first hole played. Nil is hole 1,
     /// so selections from before shotgun starts read and write as they did.
     private let startHoleIndex: Int?
+    /// The holes of the course that come before the first selected nine and are not played: the
+    /// front nine's holes for a round on the back nine alone, so its holes are 10 to 18. Nil is none.
+    private let holeNumberOffset: Int?
 
+    /// Hole numbers only follow the order the nines are picked in on a course with three or more
+    /// nines. On a course with two nines the holes keep their numbers, front nine first:
+    /// - Both nines with the back nine picked first become front, back, starting on the back
+    ///   nine's first hole. The playing order is the same, and its first hole is hole 10.
+    /// - The back nine alone is holes 10 to 18.
     init(course: Course, selectedSubCourseIndices: [Int], teeName: String? = nil, startHoleIndex: Int = 0) {
+        var indices = selectedSubCourseIndices
+        var start = startHoleIndex
+        var offset = 0
+        if let (front, back) = course.frontAndBack {
+            let frontHoles = course.subCourses[front].holes.count
+            let backHoles = course.subCourses[back].holes.count
+            if indices == [back, front] {
+                indices = [front, back]
+                let count = frontHoles + backHoles
+                // The hole at place `start` of back, front is at this place of front, back
+                start = count > 0 && start > 0 && start < count ? (start + frontHoles) % count : frontHoles
+            } else if indices == [back] {
+                offset = frontHoles
+            }
+        }
+        self.init(course: course, selectedSubCourseIndices: indices, teeName: teeName, startHoleIndex: start,
+                  holeNumberOffset: offset)
+    }
+
+    /// The selection as given, with nothing worked out from the course.
+    private init(course: Course, selectedSubCourseIndices: [Int], teeName: String?, startHoleIndex: Int,
+                 holeNumberOffset: Int) {
         self.course = course
         self.selectedSubCourseIndices = selectedSubCourseIndices
         self.teeName = teeName
         self.startHoleIndex = startHoleIndex == 0 ? nil : startHoleIndex
+        self.holeNumberOffset = holeNumberOffset == 0 ? nil : holeNumberOffset
     }
 
     /// The same nines and starting hole with `tee` picked.
     func with(tee: String?) -> CourseSelection {
         CourseSelection(course: course, selectedSubCourseIndices: selectedSubCourseIndices, teeName: tee,
-                        startHoleIndex: startIndex)
+                        startHoleIndex: startIndex, holeNumberOffset: holeNumberOffset ?? 0)
     }
 
     /// The tees a player can pick: the course's tees, then its combo tees.
@@ -78,7 +109,8 @@ struct CourseSelection: Codable, Equatable, Sendable {
         nineOrderHoles.count
     }
 
-    /// The 0-based place in nine order of the first hole played: 0 unless a shotgun start.
+    /// The 0-based place in nine order of the first hole played: 0 for a round that starts on the
+    /// first selected nine's first hole.
     var startIndex: Int {
         startIndex(count: holeCount)
     }
@@ -88,19 +120,26 @@ struct CourseSelection: Codable, Equatable, Sendable {
         return startHoleIndex
     }
 
-    /// The hole number the player sees for the hole at playing-order `index`: its place in nine
-    /// order, 1-based. Past the last hole, or with no holes, it is `index + 1`.
-    func holeNumber(at index: Int) -> Int {
-        let count = holeCount
-        guard index >= 0, index < count else { return index + 1 }
-        return (index + startIndex) % count + 1
+    /// The number of the first hole in nine order: 1, or 10 for a round on the back nine alone.
+    var firstHoleNumber: Int {
+        (holeNumberOffset ?? 0) + 1
     }
 
-    /// The playing-order index of hole `number` (1-based, nine order). The reverse of `holeNumber(at:)`.
+    /// The hole number the player sees for the hole at playing-order `index`: its place in nine
+    /// order, counted from `firstHoleNumber`. Past the last hole, or with no holes, it is
+    /// `firstHoleNumber + index`.
+    func holeNumber(at index: Int) -> Int {
+        let count = holeCount
+        guard index >= 0, index < count else { return firstHoleNumber + index }
+        return firstHoleNumber + (index + startIndex) % count
+    }
+
+    /// The playing-order index of hole `number` (nine order). The reverse of `holeNumber(at:)`.
     func playIndex(ofHoleNumber number: Int) -> Int {
         let count = holeCount
-        guard number >= 1, number <= count else { return number - 1 }
-        return (number - 1 - startIndex + count) % count
+        let place = number - firstHoleNumber
+        guard place >= 0, place < count else { return place }
+        return (place - startIndex + count) % count
     }
 
     /// The holes in playing order.
@@ -114,12 +153,6 @@ struct CourseSelection: Codable, Equatable, Sendable {
         let holes = orderedNineHoles
         guard index >= 0, index < holes.count else { return nil }
         return (subCourse: holes[index].nine, number: holes[index].hole.number)
-    }
-
-    /// The playing-order index of a nine's hole, or nil when the round does not play it. The
-    /// first time round for a nine played twice.
-    func holeIndex(subCourse: String, number: Int) -> Int? {
-        holeIndexes(subCourse: subCourse, number: number).first
     }
 
     /// Every playing-order index of a nine's hole: two for a nine played twice, none when the
@@ -153,7 +186,22 @@ struct CourseSelection: Codable, Equatable, Sendable {
             course: trimmedCourse,
             selectedSubCourseIndices: Array(0..<selectedSubCourses.count),
             teeName: teeName,
-            startHoleIndex: startIndex
+            startHoleIndex: startIndex,
+            holeNumberOffset: holeNumberOffset ?? 0
         )
+    }
+}
+
+extension Course {
+    /// The indexes of the two nines of a course with exactly two, front nine first: the nines
+    /// named Front and Back, or else the nines in the order the course lists them. Nil for any
+    /// other course.
+    var frontAndBack: (front: Int, back: Int)? {
+        guard subCourses.count == 2 else { return nil }
+        let names = subCourses.map { $0.name.lowercased() }
+        if let front = names.firstIndex(of: "front"), let back = names.firstIndex(of: "back") {
+            return (front, back)
+        }
+        return (0, 1)
     }
 }

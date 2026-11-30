@@ -89,9 +89,9 @@ final class RoundStartUITests: UITestGroup {
         XCTAssertTrue(tee.waitToExist(), "The Gold tee should be listed")
         tee.tap()
 
-        XCTAssertTrue(app.waitForShownHole(1), "The round should start on the nine's first hole")
-        XCTAssertTrue(app.holeButton(9).exists, "Header should list 9 holes")
-        XCTAssertFalse(app.holeButton(10).exists, "Header should stop at hole 9")
+        XCTAssertTrue(app.waitForShownHole(10), "The round should start on hole 10")
+        XCTAssertTrue(app.holeButton(18).exists, "Header should list holes 10 to 18")
+        XCTAssertFalse(app.holeButton(9).exists, "Header should not list the front nine")
 
         endRound()
     }

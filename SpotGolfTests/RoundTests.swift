@@ -894,17 +894,17 @@ final class RoundTests: XCTestCase {
         XCTAssertTrue(round.pins.allSatisfy { $0 == nil })
     }
 
-    func testHoleKeyAndIndexFollowTheNinesPicked() {
-        let backFirst = CourseSelection(course: CourseSelection.test.course, selectedSubCourseIndices: [1, 0])
+    func testHoleKeyAndIndexFollowThePlayingOrder() {
+        let fromTen = CourseSelection(course: CourseSelection.test.course, selectedSubCourseIndices: [0, 1], startHoleIndex: 9)
 
-        XCTAssertEqual(backFirst.holeKey(at: 0)?.subCourse, "Back")
-        XCTAssertEqual(backFirst.holeKey(at: 0)?.number, 10)
-        XCTAssertNil(backFirst.holeKey(at: 18))
-        XCTAssertEqual(backFirst.holeIndex(subCourse: "Front", number: 1), 9)
-        XCTAssertNil(backFirst.holeIndex(subCourse: "Front", number: 10))
+        XCTAssertEqual(fromTen.holeKey(at: 0)?.subCourse, "Back")
+        XCTAssertEqual(fromTen.holeKey(at: 0)?.number, 1)
+        XCTAssertNil(fromTen.holeKey(at: 18))
+        XCTAssertEqual(fromTen.holeIndexes(subCourse: "Front", number: 1), [9])
+        XCTAssertEqual(fromTen.holeIndexes(subCourse: "Front", number: 10), [])
         // The keys line up with the holes in playing order
-        XCTAssertEqual(backFirst.orderedHoles.indices.compactMap { backFirst.holeKey(at: $0)?.number },
-                       backFirst.orderedHoles.map(\.number))
+        XCTAssertEqual(fromTen.orderedHoles.indices.compactMap { fromTen.holeKey(at: $0)?.number },
+                       fromTen.orderedHoles.map(\.number))
     }
 
     // MARK: - Helpers for saving
