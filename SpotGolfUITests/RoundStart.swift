@@ -2,7 +2,7 @@ import XCTest
 
 /// Starting a round, which always needs a course.
 extension XCUIApplication {
-    /// Starts a round at Broadlands with the default nines and waits for the round screen.
+    /// Starts a round at Broadlands with 18 holes from hole 1 and waits for the round screen.
     /// Broadlands only shows in the course list when the simulator is near it.
     func startRoundWithCourse(file: StaticString = #filePath, line: UInt = #line) {
         let newRoundButton = buttons["New Round"]

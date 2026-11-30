@@ -3,7 +3,7 @@ import os
 import CoreLocation
 import CourseDataSwift
 
-/// The new round questions: course, nines and starting hole, tee. A sheet with its own Cancel,
+/// The new round questions: course, then holes, nines and starting hole, then tee. A sheet with its own Cancel,
 /// or with `isTab`, the New Round tab's screen, in the home screen's navigation stack.
 struct CourseSelectionView: View {
     /// Shown in the New Round tab rather than a sheet: no navigation stack of its own and no
@@ -22,11 +22,9 @@ struct CourseSelectionView: View {
 
     /// The sheet form's search text, from its own search field.
     @State private var sheetSearchText = ""
-    @State private var selectedCourse: Course?
-    @State private var selectedIndices: [Int] = []
-    /// The hole a shotgun start begins on, 1-based in nine order.
-    @State private var startingHole = 1
-    /// The nines are picked and the tee is next.
+    /// The course is picked, and these are the answers to the holes, nines and starting hole.
+    @State private var setup: RoundSetup?
+    /// The holes are picked and the tee is next.
     @State private var nines: CourseSelection?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -46,15 +44,15 @@ struct CourseSelectionView: View {
     }
 
     private var isOnCourseList: Bool {
-        nines == nil && selectedCourse == nil
+        nines == nil && setup == nil
     }
 
     private var steps: some View {
         Group {
             if let nines {
                 teeSelectionView(nines)
-            } else if let course = selectedCourse {
-                subCourseSelectionView(course: course)
+            } else if let setup {
+                roundSetupView(Binding(get: { self.setup ?? setup }, set: { self.setup = $0 }))
             } else {
                 courseListView
             }
@@ -65,10 +63,10 @@ struct CourseSelectionView: View {
         .onDisappear {
             showsCourseList?.wrappedValue = false
         }
-        .navigationTitle(nines != nil ? "Select Tee" : selectedCourse != nil ? "Select Nines" : "Select Course")
+        .navigationTitle(nines != nil ? "Select Tee" : setup != nil ? "Select Holes" : "Select Course")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // Back is at the bottom of the nines and tee steps, where Next is
+            // Back is at the bottom of the holes and tee steps, where Next is
             if isOnCourseList, !isTab {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -107,21 +105,15 @@ struct CourseSelectionView: View {
         }
     }
 
-    /// From the nines back to the course list.
+    /// From the holes back to the course list.
     private func backToCourses() {
-        selectedCourse = nil
-        selectedIndices = []
+        setup = nil
         errorMessage = nil
     }
 
-    /// From the tees back to the nines, or to the course list for a course with one nine, which
-    /// had no nines step.
+    /// From the tees back to the holes.
     private func backFromTees() {
         nines = nil
-        if (selectedCourse?.subCourses.count ?? 0) <= 1 {
-            selectedCourse = nil
-            selectedIndices = []
-        }
     }
 
     // MARK: - Course List (Phase 1)
@@ -230,18 +222,7 @@ struct CourseSelectionView: View {
         isLoading = true
         errorMessage = nil
         do {
-            let course = try await services.courseService.fetchCourse(path: entry.path)
-            if course.subCourses.count <= 1 {
-                // Single sub-course: no nines to pick
-                selectedCourse = course
-                selectedIndices = course.subCourses.isEmpty ? [] : [0]
-                startingHole = 1
-                selectNines(CourseSelection(course: course, selectedSubCourseIndices: selectedIndices))
-            } else {
-                selectedCourse = course
-                selectedIndices = defaultIndices(for: course)
-                startingHole = 1
-            }
+            setup = RoundSetup(course: try await services.courseService.fetchCourse(path: entry.path))
         } catch {
             Log.courses.error("Could not load course \(entry.path): \(String(describing: error))")
             errorMessage = String(localized: "Failed to load course: \(error.localizedDescription)")
@@ -249,57 +230,95 @@ struct CourseSelectionView: View {
         isLoading = false
     }
 
-    // MARK: - Sub-Course Selection (Phase 2)
+    // MARK: - Holes, Nines and Starting Hole (Phase 2)
 
-    private func subCourseSelectionView(course: Course) -> some View {
-        List {
-            ForEach(Array(course.subCourses.enumerated()), id: \.offset) { index, subCourse in
-                Button {
-                    toggleSelection(index)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(subCourse.name)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                            Text("\(subCourse.holes.count) holes")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+    private func roundSetupView(_ setup: Binding<RoundSetup>) -> some View {
+        let course = setup.wrappedValue.course
+        return List {
+            Section("Holes") {
+                Picker("Holes", selection: setup.holeCount) {
+                    Text(verbatim: "9").tag(9)
+                    Text(verbatim: "18").tag(18)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("HoleCount")
+            }
+
+            if setup.wrappedValue.asksForNines {
+                Section {
+                    ForEach(Array(course.subCourses.enumerated()), id: \.offset) { index, subCourse in
+                        Button {
+                            setup.wrappedValue.toggleNine(index)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(subCourse.name)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                    Text("\(subCourse.holes.count) holes")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let order = setup.wrappedValue.pickOrder(ofNine: index) {
+                                    Text("\(order)")
+                                        .font(.caption)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(.white)
+                                        .frame(width: 24, height: 24)
+                                        .background(Circle().fill(.blue))
+                                }
+                            }
                         }
-                        Spacer()
-                        if let order = selectionOrder(for: index) {
-                            Text("\(order)")
-                                .font(.caption)
-                                .fontWeight(.bold)
-                                .foregroundStyle(.white)
-                                .frame(width: 24, height: 24)
-                                .background(Circle().fill(.blue))
-                        }
+                        .accessibilityIdentifier("Nine-\(subCourse.name)")
+                    }
+                } header: {
+                    Text("Nines")
+                } footer: {
+                    if setup.wrappedValue.ninesToPick == 2 {
+                        Text("Pick two nines, in the order you play them.")
+                    } else {
+                        Text("Pick one nine.")
                     }
                 }
             }
 
-            Section {
-                let holeCount = CourseSelection(course: course, selectedSubCourseIndices: selectedIndices).holeCount
-                Stepper(value: $startingHole, in: 1...max(1, holeCount)) {
-                    LabeledContent("Starting hole", value: "\(startingHole)")
+            if setup.wrappedValue.asksForStartingHole {
+                Section {
+                    let options = setup.wrappedValue.startingHoleOptions
+                    if !setup.wrappedValue.startsOnAnyHole, options.count > 1 {
+                        Picker("Starting hole", selection: setup.startingHole) {
+                            ForEach(options, id: \.self) { hole in
+                                Text(verbatim: "\(hole)").tag(hole)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("StartingHoleOptions")
+                    }
+                    Toggle("Shotgun/Other", isOn: setup.startsOnAnyHole)
+                        .accessibilityIdentifier("ShotgunOther")
+                    if setup.wrappedValue.startsOnAnyHole {
+                        let range = setup.wrappedValue.startingHoleRange
+                        Stepper(value: Binding(get: { setup.wrappedValue.clampedStartingHole },
+                                               set: { setup.wrappedValue.startingHole = $0 }), in: range) {
+                            LabeledContent("Starting hole", value: "\(setup.wrappedValue.clampedStartingHole)")
+                        }
+                        .disabled(range.count <= 1)
+                        .accessibilityIdentifier("StartingHole")
+                    }
+                } header: {
+                    Text("Starting hole")
+                } footer: {
+                    if setup.wrappedValue.startsOnAnyHole {
+                        Text("Holes advance from the starting hole to the last one, then from hole 1.")
+                    }
                 }
-                .disabled(holeCount <= 1)
-                .accessibilityIdentifier("StartingHole")
-                .onChange(of: holeCount) {
-                    startingHole = min(startingHole, max(1, holeCount))
-                }
-            } footer: {
-                Text("For a shotgun start. Holes advance from the starting hole to the last one, then from hole 1.")
             }
 
             stepButtons(back: backToCourses,
                         next: (title: !course.tees.isEmpty ? "Next" : onCourseSelected == nil ? "Start Round" : "Select",
-                               isDisabled: selectedIndices.isEmpty,
-                               action: {
-                                   selectNines(CourseSelection(course: course, selectedSubCourseIndices: selectedIndices,
-                                                               startHoleIndex: startingHole - 1))
-                               }))
+                               isDisabled: !setup.wrappedValue.isComplete,
+                               action: { selectNines(setup.wrappedValue.selection) }))
         }
     }
 
@@ -366,32 +385,6 @@ struct CourseSelectionView: View {
             dismiss()
         }
         onRoundStarted?(roundID)
-    }
-
-    private func toggleSelection(_ index: Int) {
-        if let pos = selectedIndices.firstIndex(of: index) {
-            selectedIndices.remove(at: pos)
-        } else if selectedIndices.count < 2 {
-            selectedIndices.append(index)
-        }
-    }
-
-    private func selectionOrder(for index: Int) -> Int? {
-        guard let pos = selectedIndices.firstIndex(of: index) else { return nil }
-        return pos + 1
-    }
-
-    private func defaultIndices(for course: Course) -> [Int] {
-        let names = course.subCourses.enumerated().map { ($0.offset, $0.element.name.lowercased()) }
-        let frontIndex = names.first(where: { $0.1 == "front" })?.0
-        let backIndex = names.first(where: { $0.1 == "back" })?.0
-
-        if let front = frontIndex, let back = backIndex {
-            return [front, back]
-        }
-
-        // Default to first 2
-        return Array(0..<min(2, course.subCourses.count))
     }
 }
 

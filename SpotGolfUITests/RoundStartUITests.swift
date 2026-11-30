@@ -1,6 +1,6 @@
 import XCTest
 
-/// Starting a round from the + tab: picking the course, nines and tee, leaving the questions,
+/// Starting a round from the + tab: picking the course, holes and tee, leaving the questions,
 /// and a round from start to end. Each test starts on the round list with no round, and ends any
 /// round it starts.
 final class RoundStartUITests: UITestGroup {
@@ -17,10 +17,23 @@ final class RoundStartUITests: UITestGroup {
         XCTAssertTrue(broadlands.waitToExist(timeout: UIWait.slow), "Broadlands should appear in nearby courses")
         broadlands.tap()
 
-        // Sub-course selection should appear since Broadlands has Front and Back
-        XCTAssertTrue(app.navigationBars["Select Nines"].waitToExist(), "Sub-course selection should appear")
-        XCTAssertTrue(app.staticTexts["Front"].waitToExist(), "Front nine should be listed")
-        XCTAssertTrue(app.staticTexts["Back"].exists, "Back nine should be listed")
+        // The holes step: 18 holes from hole 1 for an 18-hole course, with no nines to pick
+        XCTAssertTrue(app.navigationBars["Select Holes"].waitToExist(), "The holes step should appear")
+        XCTAssertTrue(app.buttons["18"].isSelected, "18 holes should be picked for an 18-hole course")
+        XCTAssertFalse(app.buttons["9"].isSelected)
+        XCTAssertFalse(app.staticTexts["Front"].exists, "A course with two nines has no nines to pick")
+        XCTAssertTrue(app.buttons["1"].isSelected, "The round should start on hole 1")
+        XCTAssertTrue(app.buttons["10"].exists, "Hole 10 should be the other starting hole")
+        XCTAssertFalse(app.steppers["StartingHole"].exists, "The stepper is for Shotgun/Other only")
+
+        // Shotgun/Other swaps 1 and 10 for the stepper, and back
+        let shotgun = app.switches["ShotgunOther"]
+        shotgun.switches.firstMatch.tap()
+        XCTAssertTrue(app.steppers["StartingHole"].waitToExist(), "Shotgun/Other should show the stepper")
+        XCTAssertFalse(app.buttons["10"].exists, "Shotgun/Other should hide 1 and 10")
+        shotgun.switches.firstMatch.tap()
+        XCTAssertTrue(app.buttons["10"].waitToExist(), "1 and 10 should show again")
+        XCTAssertFalse(app.steppers["StartingHole"].exists)
 
         // Back is beside Next at the bottom of the list, not in the navigation bar
         let back = app.buttons["Back"]
@@ -30,11 +43,11 @@ final class RoundStartUITests: UITestGroup {
         XCTAssertLessThan(back.frame.maxX, next.frame.minX, "Back should be left of Next")
         next.tap()
 
-        // The tee step has Back alone in the same place, and it goes back to the nines
+        // The tee step has Back alone in the same place, and it goes back to the holes
         XCTAssertTrue(app.navigationBars["Select Tee"].waitToExist(), "Tee selection should appear")
         XCTAssertFalse(app.navigationBars.buttons["Back"].exists, "Back should not be in the navigation bar")
         app.buttons["Back"].tap()
-        XCTAssertTrue(app.navigationBars["Select Nines"].waitToExist(), "Back should show the nines again")
+        XCTAssertTrue(app.navigationBars["Select Holes"].waitToExist(), "Back should show the holes again")
         app.buttons["Next"].tap()
 
         // Then the tee, which starts the round
@@ -46,7 +59,7 @@ final class RoundStartUITests: UITestGroup {
         // Should navigate directly to the map view
         XCTAssertTrue(app.waitForShownHole(1), "Should navigate to map showing Hole 1")
 
-        // Front and Back are both selected by default, so the header lists 18 holes
+        // 18 holes play both nines, so the header lists 18 holes
         XCTAssertTrue(app.holeButton(18).exists, "Header should list all 18 holes")
         XCTAssertFalse(app.holeButton(19).exists, "Header should stop at hole 18")
 
@@ -58,6 +71,27 @@ final class RoundStartUITests: UITestGroup {
         XCTAssertTrue(currentRound.exists, "+ should be for the round in progress")
         currentRound.tap()
         XCTAssertTrue(app.waitForShownHole(1), "+ should open the round's map")
+
+        endRound()
+    }
+
+    func testNineHolesFromTenPlaysTheBackNine() throws {
+        app.buttons["New Round"].tap()
+        let broadlands = app.staticTexts["Broadlands Golf Course"]
+        XCTAssertTrue(broadlands.waitToExist(timeout: UIWait.slow), "Broadlands should appear in nearby courses")
+        broadlands.tap()
+
+        XCTAssertTrue(app.navigationBars["Select Holes"].waitToExist(), "The holes step should appear")
+        app.buttons["9"].tap()
+        app.buttons["10"].tap()
+        app.buttons["Next"].tap()
+        let tee = app.buttons["Tee-Gold"]
+        XCTAssertTrue(tee.waitToExist(), "The Gold tee should be listed")
+        tee.tap()
+
+        XCTAssertTrue(app.waitForShownHole(1), "The round should start on the nine's first hole")
+        XCTAssertTrue(app.holeButton(9).exists, "Header should list 9 holes")
+        XCTAssertFalse(app.holeButton(10).exists, "Header should stop at hole 9")
 
         endRound()
     }

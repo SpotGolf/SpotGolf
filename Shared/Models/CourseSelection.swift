@@ -116,9 +116,16 @@ struct CourseSelection: Codable, Equatable, Sendable {
         return (subCourse: holes[index].nine, number: holes[index].hole.number)
     }
 
-    /// The playing-order index of a nine's hole, or nil when the round does not play it.
+    /// The playing-order index of a nine's hole, or nil when the round does not play it. The
+    /// first time round for a nine played twice.
     func holeIndex(subCourse: String, number: Int) -> Int? {
-        orderedNineHoles.firstIndex { $0.nine == subCourse && $0.hole.number == number }
+        holeIndexes(subCourse: subCourse, number: number).first
+    }
+
+    /// Every playing-order index of a nine's hole: two for a nine played twice, none when the
+    /// round does not play it.
+    func holeIndexes(subCourse: String, number: Int) -> [Int] {
+        orderedNineHoles.indices.filter { orderedNineHoles[$0].nine == subCourse && orderedNineHoles[$0].hole.number == number }
     }
 
     /// Returns a trimmed copy with only the selected sub-courses and their referenced features.

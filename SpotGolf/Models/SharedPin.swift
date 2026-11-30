@@ -45,11 +45,13 @@ extension Round {
     func pins(from shared: [SharedPin]) -> [PinLocation?] {
         var result = [PinLocation?](repeating: nil, count: pins.count)
         for pin in shared {
-            guard let index = courseSelection.holeIndex(subCourse: pin.subCourse, number: pin.holeNumber),
-                  result.indices.contains(index), isOnGreen(pin.coordinate, holeIndex: index) else { continue }
-            let incoming = PinLocation(coordinate: pin.coordinate, setAt: pin.setAt, source: .shared)
-            if let current = result[index], current.setAt >= incoming.setAt { continue }
-            result[index] = incoming
+            // A nine played twice has each of its holes at two indexes
+            for index in courseSelection.holeIndexes(subCourse: pin.subCourse, number: pin.holeNumber) {
+                guard result.indices.contains(index), isOnGreen(pin.coordinate, holeIndex: index) else { continue }
+                let incoming = PinLocation(coordinate: pin.coordinate, setAt: pin.setAt, source: .shared)
+                if let current = result[index], current.setAt >= incoming.setAt { continue }
+                result[index] = incoming
+            }
         }
         return result
     }
