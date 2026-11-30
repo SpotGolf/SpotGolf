@@ -18,6 +18,8 @@ enum SettingsKey {
     static let caddieSkill = "caddieSkill"
     /// How the round map draws the ground, a `MapStyleChoice` raw value.
     static let mapStyle = "mapStyle"
+    /// Green View draws the slope heat map and its arrows. The flame button turns it off and on.
+    static let showsGreenHeatMap = "showsGreenHeatMap"
     /// Set once `GolfBagStore` has put the standard bag in the store.
     static let bagSeeded = GolfBagStore.seededKey
     /// Saves rounds and the synced settings to iCloud. Stays on this phone.
@@ -38,7 +40,8 @@ enum SettingsKey {
     static var defaults: [String: Any] {
         [stationaryThreshold: 30.0, greenZone: HoleShape.chipZoneMargin,
          watchQuestionTimeout: RoundSettingsMessage.defaultQuestionTimeout, sharePins: true,
-         developerMode: false, mapStyle: MapStyleChoice.standard.rawValue, bagSeeded: false, iCloudSync: true]
+         developerMode: false, mapStyle: MapStyleChoice.standard.rawValue, bagSeeded: false, iCloudSync: true,
+         showsGreenHeatMap: true]
     }
 
     /// Gives code outside views the same defaults `@AppStorage` uses.

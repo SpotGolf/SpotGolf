@@ -25,6 +25,8 @@ struct GreenView: View {
     /// The green's slopes and their picture, made once. Nil for a green without elevation data.
     @State private var heatMap: GreenHeatMap?
     @State private var heatMapImage: CGImage?
+    /// The flame button's choice, kept from green to green.
+    @AppStorage(SettingsKey.showsGreenHeatMap) private var showsHeatMap = true
     /// The pinch's last magnification and the pan's last translation, to apply each change once.
     @State private var lastMagnification: CGFloat = 1
     @State private var lastPan: CGSize = .zero
@@ -59,6 +61,9 @@ struct GreenView: View {
             ground
                 .overlay(alignment: .topTrailing) {
                     pinDistance
+                }
+                .overlay(alignment: .bottomLeading) {
+                    heatMapButton
                 }
         }
         .onAppear {
@@ -101,6 +106,30 @@ struct GreenView: View {
                            identifier: "GreenViewPinDistance")
                 .padding(.trailing, 12)
                 .padding(.top, 12)
+        }
+    }
+
+    /// The flame at the bottom left, where the map has its dot menu: hides and shows the heat map.
+    /// Not on a green without elevation data, which has no heat map.
+    @ViewBuilder
+    private var heatMapButton: some View {
+        if heatMapImage != nil {
+            Button {
+                showsHeatMap.toggle()
+            } label: {
+                Image(systemName: showsHeatMap ? "flame.fill" : "flame")
+                    .font(.title3)
+                    .foregroundStyle(.blue)
+                    .frame(width: 44, height: 44)
+                    .background(.thickMaterial)
+                    .clipShape(Circle())
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+            }
+            .accessibilityLabel(showsHeatMap ? "Hide heat map" : "Show heat map")
+            .accessibilityIdentifier("GreenViewHeatMap")
+            // Where the map's button bar puts the dot menu
+            .padding(.leading, 16)
+            .padding(.bottom, 32)
         }
     }
 
@@ -184,7 +213,7 @@ struct GreenView: View {
         if let green = round.green(holeIndex: shownHoleIndex) {
             let outline = path(green.polygon.map(\.clCoordinate), closed: true)
             context.fill(outline, with: .color(Self.greenFill))
-            if let heatMap, let heatMapImage {
+            if showsHeatMap, let heatMap, let heatMapImage {
                 drawHeatMap(heatMap, image: heatMapImage, clippedTo: outline, in: &context, projection)
             }
             context.stroke(outline, with: .color(.white.opacity(0.8)), lineWidth: 1)

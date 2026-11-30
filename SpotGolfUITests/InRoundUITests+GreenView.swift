@@ -32,6 +32,33 @@ extension InRoundUITests {
         XCTAssertFalse(app.buttons["TapIn"].exists, "Tap in should be in Green View only")
     }
 
+    func testFlameButtonHidesAndShowsTheHeatMap() throws {
+        app.goToHole(1)
+        let flame = app.buttons["GreenViewHeatMap"]
+
+        /// Opens Green View and waits for the dot menu, which fades out over the flame, to go.
+        func openGreenView() {
+            tapMapMenuItem("GreenView")
+            XCTAssertTrue(flame.waitToExist(), "Green View should have the flame button")
+            XCTAssertTrue(mapMenu.waitToVanish(), "The dot menu should be hidden in Green View")
+        }
+
+        openGreenView()
+        XCTAssertEqual(flame.label, "Hide heat map", "The heat map should show at first")
+
+        flame.tap()
+        XCTAssertTrue(UIWait.until { flame.label == "Show heat map" }, "A tap should hide the heat map")
+
+        // The choice is kept when Green View is opened again
+        closeGreenViewButton.tap()
+        XCTAssertTrue(greenViewTitle.waitToVanish())
+        openGreenView()
+        XCTAssertEqual(flame.label, "Show heat map", "The heat map should stay hidden")
+
+        flame.tap()
+        XCTAssertTrue(UIWait.until { flame.label == "Hide heat map" }, "A second tap should show the heat map")
+    }
+
     func testSpotAddedInGreenViewShowsOnTheMap() throws {
         _ = freshHole()
         tapMapMenuItem("GreenView")
