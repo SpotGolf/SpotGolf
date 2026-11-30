@@ -5,6 +5,8 @@ import SwiftUI
 /// plans/2026-11-02-caddie-club-distances.md, section 3.
 struct CaddieView: View {
     @Environment(PhoneServices.self) private var services
+    /// Opens the Golf Bag, where the player changes the clubs and their distances.
+    let onOpenGolfBag: () -> Void
 
     var body: some View {
         let distances = services.caddie.distances
@@ -30,6 +32,12 @@ struct CaddieView: View {
             }
         }
         .navigationTitle("Caddie")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Golf Bag", systemImage: "gearshape", action: onOpenGolfBag)
+                    .accessibilityIdentifier("CaddieOpenGolfBag")
+            }
+        }
     }
 }
 

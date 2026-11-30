@@ -62,7 +62,7 @@ struct HomeView: View {
         case .rounds:
             RoundListView(navigationPath: $navigationPath)
         case .caddie:
-            CaddieView()
+            CaddieView(onOpenGolfBag: openGolfBag)
         case .newRound:
             CourseSelectionView(isTab: true, tabSearchText: $courseSearch, showsCourseList: $showsCourseSearch,
                                 onRoundStarted: { roundID in
@@ -85,6 +85,12 @@ struct HomeView: View {
             return
         }
         tab = selected
+    }
+
+    /// Opens the Golf Bag over Settings, so Back from it shows Settings.
+    private func openGolfBag() {
+        tab = .settings
+        navigationPath.append(HomeRoute.golfBag)
     }
 
     /// Whether the watch is connected.

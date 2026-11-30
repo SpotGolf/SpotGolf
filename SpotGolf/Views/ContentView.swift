@@ -9,6 +9,11 @@ struct ContentView: View {
                 .navigationDestination(for: UUID.self) { roundID in
                     RoundMapView(roundID: roundID)
                 }
+                .navigationDestination(for: HomeRoute.self) { route in
+                    switch route {
+                    case .golfBag: GolfBagView()
+                    }
+                }
         }
     }
 }

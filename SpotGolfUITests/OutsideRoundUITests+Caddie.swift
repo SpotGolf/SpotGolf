@@ -36,4 +36,17 @@ extension OutsideRoundUITests {
 
         showRounds()
     }
+
+    func testCaddieGearOpensTheGolfBagOverSettings() throws {
+        app.buttons["Caddie"].tap()
+        let gear = app.buttons["CaddieOpenGolfBag"]
+        XCTAssertTrue(gear.waitToExist(), "The Caddie should have a gear button")
+        gear.tap()
+        XCTAssertTrue(app.navigationBars["Golf Bag"].waitToExist(), "The gear should open the Golf Bag")
+
+        app.navigationBars["Golf Bag"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitToExist(), "Back from the Golf Bag should show Settings")
+
+        showRounds()
+    }
 }
