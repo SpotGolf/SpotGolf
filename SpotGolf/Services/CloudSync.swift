@@ -497,6 +497,7 @@ final class CloudSync {
         record["watchQuestionTimeout"] = settings.watchQuestionTimeout
         record["sharePins"] = settings.sharePins ? 1 : 0
         record["clubs"] = try? JSONEncoder().encode(settings.clubs)
+        record["bagSetUp"] = settings.bagSetUp ? 1 : 0
         return record
     }
 
@@ -506,10 +507,12 @@ final class CloudSync {
               let sharePins = record["sharePins"] as? Int,
               let clubsData = record["clubs"] as? Data,
               let clubs = try? JSONDecoder().decode([SyncedSettings.Club].self, from: clubsData) else { return nil }
-        // Settings saved before the watch asked about strokes have no timeout
+        // Settings saved before the watch asked about strokes have no timeout, and ones saved
+        // before the golf bag setup have no bagSetUp
         let watchQuestionTimeout = record["watchQuestionTimeout"] as? Double ?? RoundSettingsMessage.defaultQuestionTimeout
         return SyncedSettings(stationaryThreshold: stationaryThreshold, greenZone: greenZone,
-                              watchQuestionTimeout: watchQuestionTimeout, sharePins: sharePins != 0, clubs: clubs)
+                              watchQuestionTimeout: watchQuestionTimeout, sharePins: sharePins != 0, clubs: clubs,
+                              bagSetUp: (record["bagSetUp"] as? Int ?? 0) != 0)
     }
 
     // MARK: - Records

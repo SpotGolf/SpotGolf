@@ -358,6 +358,19 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(settings.watchQuestionTimeout, RoundSettingsMessage.defaultQuestionTimeout)
     }
 
+    func testTheBagSetUpIsSavedToICloudAndTakenFromIt() async throws {
+        defaults.set(true, forKey: SettingsKey.bagSetUp)
+        await start()
+        let saved = try XCTUnwrap(sync.record(for: CloudSync.settingsRecordID))
+        XCTAssertEqual(CloudSync.settings(from: saved)?.bagSetUp, true)
+
+        defaults.set(false, forKey: SettingsKey.bagSetUp)
+        let record = try settingsRecord(greenZone: 15, clubs: [], changedAt: Date().addingTimeInterval(60))
+        record["bagSetUp"] = 1
+        sync.fetched(modifications: [record], deletions: [])
+        XCTAssertTrue(defaults.bool(forKey: SettingsKey.bagSetUp), "A bag set up on another phone is set up on this one")
+    }
+
     func testANewPhoneTakesTheSettingsInICloud() async throws {
         let clubs = [SyncedSettings.Club(clubID: "dr", distance: 250), SyncedSettings.Club(clubID: "pt", distance: nil)]
 

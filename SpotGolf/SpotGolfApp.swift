@@ -53,17 +53,32 @@ struct SpotGolfApp: App {
     }
 }
 
-/// The permissions screen until every required permission is granted, then the app.
+/// The permissions screen until every required permission is granted, then the golf bag setup
+/// until the player has set up their bag or left it for later, then the app.
 private struct PhoneRootView: View {
     @Environment(PhoneServices.self) private var services
     @Environment(\.scenePhase) private var scenePhase
+    /// Decided once per launch: Later closes the setup until the app is next opened fresh
+    @State private var showsBagSetup = BagSetupView.shows(
+        isSetUp: UserDefaults.standard.bool(forKey: SettingsKey.bagSetUp),
+        isUITesting: LaunchOptions.current.isUITesting, uiTestAsksForIt: LaunchOptions.current.showsBagSetup)
 
     var body: some View {
         Group {
-            if services.permissions.allGranted {
-                ContentView()
-            } else {
+            if !services.permissions.allGranted {
                 PhonePermissionsView()
+            } else if showsBagSetup {
+                BagSetupView(bag: services.golfBag.bag) {
+                    showsBagSetup = false
+                }
+            } else {
+                ContentView()
+            }
+        }
+        // A launch with a round in progress goes straight to the app
+        .onChange(of: services.roundStore.currentRound == nil, initial: true) { _, hasNoRound in
+            if !hasNoRound {
+                showsBagSetup = false
             }
         }
         // Permissions may have changed in Settings, or an "Allow Once" grant ran out. A Live

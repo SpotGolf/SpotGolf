@@ -22,6 +22,9 @@ enum SettingsKey {
     static let showsGreenHeatMap = "showsGreenHeatMap"
     /// Set once `GolfBagStore` has put the standard bag in the store.
     static let bagSeeded = GolfBagStore.seededKey
+    /// Set once the player has set up their golf bag: tapped Next in the setup shown at launch,
+    /// or opened the Golf Bag in Settings. Until then each launch shows the setup.
+    static let bagSetUp = "bagSetUp"
     /// Saves rounds and the synced settings to iCloud. Stays on this phone.
     static let iCloudSync = "iCloudSync"
     /// When the synced settings last changed on this phone, or the change they were downloaded
@@ -40,7 +43,7 @@ enum SettingsKey {
     static var defaults: [String: Any] {
         [stationaryThreshold: 30.0, greenZone: HoleShape.chipZoneMargin,
          watchQuestionTimeout: RoundSettingsMessage.defaultQuestionTimeout, sharePins: true,
-         developerMode: false, mapStyle: MapStyleChoice.standard.rawValue, bagSeeded: false, iCloudSync: true,
+         developerMode: false, mapStyle: MapStyleChoice.standard.rawValue, bagSeeded: false, bagSetUp: false, iCloudSync: true,
          showsGreenHeatMap: true]
     }
 

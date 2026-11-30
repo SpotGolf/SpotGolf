@@ -105,4 +105,21 @@ struct GolfBag: Equatable, Sendable {
     func distance(of club: Club) -> Int? {
         yards[club]
     }
+
+    /// Takes the club out when it is in the bag, and puts it in at its default distance
+    /// otherwise. A full bag stays as it is.
+    mutating func toggle(_ club: Club) {
+        if contains(club) {
+            clubs.removeAll { $0 == club }
+            yards[club] = nil
+        } else if !isFull {
+            self = GolfBag(clubs: clubs + [club], distances: yards)
+        }
+    }
+
+    /// Changes how far the player hits a club in the bag. The putter has no distance.
+    mutating func setDistance(_ distance: Int, for club: Club) {
+        guard club.kind != .putter, contains(club) else { return }
+        yards[club] = distance
+    }
 }

@@ -58,6 +58,28 @@ final class GolfBagStore {
         onChange?()
     }
 
+    /// Makes the saved bag `bag`, as one change by the player. Rows whose ID is not a club this
+    /// build knows stay as they are.
+    func update(to bag: GolfBag) {
+        guard bag != self.bag else { return }
+        let saved = rows()
+        let carried = Set(saved.compactMap(\.club))
+        for row in saved {
+            guard let club = row.club else { continue }
+            if bag.contains(club) {
+                row.distance = bag.distance(of: club)
+            } else {
+                context.delete(row)
+            }
+        }
+        for club in bag.clubs where !carried.contains(club) {
+            context.insert(CarriedClub(clubID: club.id, distance: bag.distance(of: club)))
+        }
+        save()
+        reload()
+        onChange?()
+    }
+
     /// Every club and its distance, as saved, including rows whose ID is not a club this build
     /// knows, so a copy of the bag keeps them.
     var entries: [(clubID: String, distance: Int?)] {

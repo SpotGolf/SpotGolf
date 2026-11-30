@@ -86,6 +86,40 @@ final class GolfBagStoreTests: XCTestCase {
         XCTAssertEqual(store.bag.distance(of: driver), 230)
     }
 
+    func testUpdateSavesAChangedBagAsOneChange() {
+        var changes = 0
+        store.onChange = { changes += 1 }
+        var bag = store.bag
+        bag.toggle(fiveWood)
+        bag.toggle(fourHybrid)
+        bag.setDistance(250, for: driver)
+
+        store.update(to: bag)
+
+        XCTAssertEqual(store.bag, bag)
+        XCTAssertEqual(store.bag.distance(of: driver), 250)
+        XCTAssertEqual(store.bag.distance(of: fourHybrid), 180)
+        XCTAssertEqual(reopened().bag, bag, "The bag is saved")
+        XCTAssertEqual(changes, 1)
+
+        store.update(to: bag)
+        XCTAssertEqual(changes, 1, "The same bag is not a change")
+    }
+
+    func testUpdateKeepsRowsThatAreNotClubs() throws {
+        let row = CarriedClub(driver)
+        row.clubID = "bogus"
+        container.mainContext.insert(row)
+        try container.mainContext.save()
+        var bag = store.bag
+        bag.toggle(fiveWood)
+
+        store.update(to: bag)
+
+        XCTAssertTrue(store.entries.contains { $0.clubID == "bogus" })
+        XCTAssertEqual(store.entries.count, 14)
+    }
+
     func testAnEmptiedBagStaysEmpty() {
         for club in GolfBag.standard.clubs {
             store.toggle(club)
