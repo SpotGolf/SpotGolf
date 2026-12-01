@@ -12,7 +12,6 @@ final class CourseTests: XCTestCase {
         "id": "00000000-0000-0000-0000-000000000001",
         "name": "Championship Course",
         "clubName": "Pine Valley Golf Club",
-        "golfCourseAPIIds": [],
         "location": {
             "address": "1 Pine Valley Rd",
             "city": "Pine Valley",

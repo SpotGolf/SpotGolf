@@ -175,7 +175,6 @@ struct CourseSelection: Codable, Equatable, Sendable {
             id: course.id,
             name: course.name,
             clubName: course.clubName,
-            golfCourseAPIIds: course.golfCourseAPIIds,
             location: course.location,
             tees: course.tees,
             comboTees: course.comboTees,
