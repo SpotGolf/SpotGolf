@@ -12,6 +12,9 @@ struct CourseSelection: Codable, Equatable, Sendable {
     /// The holes of the course that come before the first selected nine and are not played: the
     /// front nine's holes for a round on the back nine alone, so its holes are 10 to 18. Nil is none.
     private let holeNumberOffset: Int?
+    /// True when the course has three or more nines. Kept apart from the course because
+    /// `trimmed` drops the nines that are not played. Nil is false.
+    private let hasManyNines: Bool?
 
     /// Hole numbers only follow the order the nines are picked in on a course with three or more
     /// nines. On a course with two nines the holes keep their numbers, front nine first:
@@ -35,23 +38,25 @@ struct CourseSelection: Codable, Equatable, Sendable {
             }
         }
         self.init(course: course, selectedSubCourseIndices: indices, teeName: teeName, startHoleIndex: start,
-                  holeNumberOffset: offset)
+                  holeNumberOffset: offset, hasManyNines: course.subCourses.count >= 3)
     }
 
     /// The selection as given, with nothing worked out from the course.
     private init(course: Course, selectedSubCourseIndices: [Int], teeName: String?, startHoleIndex: Int,
-                 holeNumberOffset: Int) {
+                 holeNumberOffset: Int, hasManyNines: Bool) {
         self.course = course
         self.selectedSubCourseIndices = selectedSubCourseIndices
         self.teeName = teeName
         self.startHoleIndex = startHoleIndex == 0 ? nil : startHoleIndex
         self.holeNumberOffset = holeNumberOffset == 0 ? nil : holeNumberOffset
+        self.hasManyNines = hasManyNines ? true : nil
     }
 
     /// The same nines and starting hole with `tee` picked.
     func with(tee: String?) -> CourseSelection {
         CourseSelection(course: course, selectedSubCourseIndices: selectedSubCourseIndices, teeName: tee,
-                        startHoleIndex: startIndex, holeNumberOffset: holeNumberOffset ?? 0)
+                        startHoleIndex: startIndex, holeNumberOffset: holeNumberOffset ?? 0,
+                        hasManyNines: showsNineNames)
     }
 
     /// The tees a player can pick: the course's tees, then its combo tees.
@@ -125,6 +130,12 @@ struct CourseSelection: Codable, Equatable, Sendable {
         (holeNumberOffset ?? 0) + 1
     }
 
+    /// True when the scorecard names each nine: on a course with three or more nines, where the
+    /// nines played are not simply the front and the back.
+    var showsNineNames: Bool {
+        hasManyNines ?? false
+    }
+
     /// The hole number the player sees for the hole at playing-order `index`: its place in nine
     /// order, counted from `firstHoleNumber`. Past the last hole, or with no holes, it is
     /// `firstHoleNumber + index`.
@@ -186,7 +197,8 @@ struct CourseSelection: Codable, Equatable, Sendable {
             selectedSubCourseIndices: Array(0..<selectedSubCourses.count),
             teeName: teeName,
             startHoleIndex: startIndex,
-            holeNumberOffset: holeNumberOffset ?? 0
+            holeNumberOffset: holeNumberOffset ?? 0,
+            hasManyNines: showsNineNames
         )
     }
 }

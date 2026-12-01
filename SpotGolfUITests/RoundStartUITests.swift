@@ -96,6 +96,45 @@ final class RoundStartUITests: UITestGroup {
         endRound()
     }
 
+    func testScorecardNamesTheNinesOfACourseWithThreeNines() throws {
+        app.buttons["New Round"].tap()
+        let search = app.textFields["CourseSearch"]
+        XCTAssertTrue(search.waitToExist(), "The search field should be in the tab bar")
+        search.tap()
+        search.typeText("Interlocken")
+        let interlocken = app.staticTexts["Omni Interlocken Resort"]
+        XCTAssertTrue(interlocken.waitToExist(timeout: UIWait.slow), "Omni Interlocken should be found")
+        interlocken.tap()
+
+        // Three nines, so the two played are picked, here not in the order the course lists them
+        XCTAssertTrue(app.navigationBars["Select Holes"].waitToExist(), "The holes step should appear")
+        app.buttons["Nine-Vista"].tap()
+        app.buttons["Nine-Eldorado"].tap()
+        app.buttons["Next"].tap()
+        let tee = app.buttons["Tee-Gold"]
+        XCTAssertTrue(tee.waitToExist(), "The Gold tee should be listed")
+        tee.tap()
+        XCTAssertTrue(app.waitForShownHole(1), "The round should start on hole 1")
+
+        element("ScoreBox").tap()
+        XCTAssertTrue(element("ScorecardTotal").waitToExist(), "The score box should open the scorecard")
+        let nines = [element("ScorecardNine-1"), element("ScorecardNine-2")]
+        XCTAssertEqual(nines.map(\.label), ["Vista", "Eldorado"], "The top row should name each nine")
+        // Each name is one cell over its nine's holes, above the hole numbers
+        for (nine, holes) in zip(nines, [(1, 9), (10, 18)]) {
+            let first = element("ScorecardHole-\(holes.0)").frame
+            let last = element("ScorecardHole-\(holes.1)").frame
+            XCTAssertEqual(nine.frame.minX, first.minX, accuracy: 1)
+            XCTAssertEqual(nine.frame.maxX, last.maxX, accuracy: 1)
+            XCTAssertEqual(nine.frame.maxY, first.minY, accuracy: 1)
+        }
+        attachScreenshot("Scorecard nine names")
+
+        app.buttons["CloseScorecard"].tap()
+        XCTAssertTrue(element("ScorecardTotal").waitToVanish(), "Close should close the scorecard")
+        endRound()
+    }
+
     func testAnotherTabLeavesTheNewRoundQuestions() throws {
         app.buttons["New Round"].tap()
         XCTAssertTrue(app.navigationBars["Select Course"].waitToExist(), "The new round questions should show")

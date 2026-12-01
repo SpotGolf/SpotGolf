@@ -47,6 +47,7 @@ Score is the hole's stroke count. A hole with no strokes shows nothing. Each pla
 - The row titles and the total column stay put. The hole columns between them scroll sideways.
 - Holes are a fixed width, so landscape shows more of them.
 - "Out" follows hole 9 and "In" follows hole 18. A 9-hole round has no "In" column.
+- A round on a course with three or more nines has one more row on top. It names each nine, centered over that nine's hole columns. The cells over the other columns are empty. Other courses do not have the row.
 - Fairway and Green show a check on a hit. Their subtotal and total columns show hits over chances, like `5/7`.
 - The Yards row only shows when the round has a tee.
 - Edit on a hole closes the scorecard and opens the map's edit mode on that hole.

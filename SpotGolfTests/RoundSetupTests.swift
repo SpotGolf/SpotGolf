@@ -43,6 +43,28 @@ final class RoundSetupTests: XCTestCase {
         XCTAssertEqual(selection.trimmed.orderedHoles.map(\.number), Array(1...9) + Array(1...9))
     }
 
+    // MARK: - Nine names
+
+    func testOnlyACourseWithThreeOrMoreNinesNamesItsNines() throws {
+        XCTAssertFalse(RoundSetup(course: course(nines: 1)).selection.showsNineNames)
+        XCTAssertFalse(RoundSetup(course: course(nines: 2)).selection.showsNineNames)
+
+        let selection = CourseSelection(course: course(nines: 3), selectedSubCourseIndices: [2, 0])
+        XCTAssertTrue(selection.showsNineNames)
+        // The trimmed copy saved with a round has two nines, and still names them
+        let decoded = try JSONDecoder().decode(CourseSelection.self, from: JSONEncoder().encode(selection.trimmed))
+        for copy in [selection.trimmed, selection.with(tee: "Blue"), selection.trimmed.with(tee: "Blue"), decoded] {
+            XCTAssertTrue(copy.showsNineNames)
+            XCTAssertEqual(copy.holeKey(at: 0)?.subCourse, "Third")
+            XCTAssertEqual(copy.holeKey(at: 9)?.subCourse, "Front")
+        }
+    }
+
+    func testSelectionsOfATwoNineCourseCodeAsBefore() throws {
+        let json = try XCTUnwrap(String(data: JSONEncoder().encode(CourseSelection.test), encoding: .utf8))
+        XCTAssertFalse(json.contains("hasManyNines"))
+    }
+
     // MARK: - Two nines
 
     func testEighteenHoleCourseDefaultsToEighteenFromHoleOne() {

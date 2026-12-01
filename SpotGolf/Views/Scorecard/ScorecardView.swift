@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The round as a paper scorecard for the tee the player picked: the row titles on the left
 /// and the total on the right stay put, and the holes between them scroll sideways. Each
-/// nine ends in a subtotal, "Out" then "In". See plans/2026-10-09-scorecard.md.
+/// nine ends in a subtotal, "Out" then "In". On a course with three or more nines, a row on top
+/// names each nine. See plans/2026-10-09-scorecard.md.
 struct ScorecardView: View {
     let roundID: UUID
     /// A tap on a hole's column: the map closes the scorecard and shows that hole.
@@ -111,43 +112,88 @@ struct ScorecardView: View {
         // A round on the back nine alone has only the In nine
         let firstNine = firstNumber > 1 ? 1 : 0
         let nines = stride(from: 0, to: holeCount, by: 9).map { Array(byNumber[$0..<min($0 + 9, holeCount)]) }
+        let showsNineNames = round.courseSelection.showsNineNames
         return HStack(spacing: 0) {
-            column(rows, width: Self.titleWidth, isHeader: true) { row in
-                titleCell(row)
+            VStack(spacing: 0) {
+                if showsNineNames {
+                    nineNameCell(nil, width: Self.titleWidth)
+                }
+                column(rows, width: Self.titleWidth, isHeader: true) { row in
+                    titleCell(row)
+                }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(Array(nines.enumerated()), id: \.offset) { offset, holes in
                         let nine = offset + firstNine
-                        ForEach(holes, id: \.self) { index in
-                            Button {
-                                showHole(index)
-                            } label: {
-                                column(rows, width: Self.holeWidth) { row in
-                                    holeCell(row, index: index, round: round)
-                                }
-                                .contentShape(Rectangle())
+                        VStack(spacing: 0) {
+                            if showsNineNames {
+                                // One cell over all of the nine's holes
+                                nineNameCell(holes.first.flatMap { round.courseSelection.holeKey(at: $0)?.subCourse },
+                                             width: Self.holeWidth * CGFloat(holes.count))
+                                    .accessibilityIdentifier("ScorecardNine-\(offset + 1)")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("ScorecardHole-\(round.holeNumber(at: index))")
+                            HStack(spacing: 0) {
+                                ForEach(holes, id: \.self) { index in
+                                    Button {
+                                        showHole(index)
+                                    } label: {
+                                        column(rows, width: Self.holeWidth) { row in
+                                            holeCell(row, index: index, round: round)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("ScorecardHole-\(round.holeNumber(at: index))")
+                                }
+                            }
                         }
-                        column(rows, width: Self.subtotalWidth, isHeader: true) { row in
-                            subtotalCell(row, title: nine == 0 ? "Out" : "In", holes: holes, round: round)
+                        VStack(spacing: 0) {
+                            if showsNineNames {
+                                nineNameCell(nil, width: Self.subtotalWidth)
+                            }
+                            column(rows, width: Self.subtotalWidth, isHeader: true) { row in
+                                subtotalCell(row, title: nine == 0 ? "Out" : "In", holes: holes, round: round)
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier(nine == 0 ? "ScorecardOut" : "ScorecardIn")
                         }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier(nine == 0 ? "ScorecardOut" : "ScorecardIn")
                     }
                 }
             }
-            column(rows, width: Self.subtotalWidth, isHeader: true) { row in
-                subtotalCell(row, title: "Tot", holes: Array(0..<holeCount), round: round)
+            VStack(spacing: 0) {
+                if showsNineNames {
+                    nineNameCell(nil, width: Self.subtotalWidth)
+                }
+                column(rows, width: Self.subtotalWidth, isHeader: true) { row in
+                    subtotalCell(row, title: "Tot", holes: Array(0..<holeCount), round: round)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("ScorecardTot")
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("ScorecardTot")
         }
         .background(Color(.secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.4), lineWidth: 1))
+    }
+
+    /// A cell of the row that names the nines, `width` wide: the nine's name centered over its
+    /// holes, or an empty cell over a column that is not a hole.
+    private func nineNameCell(_ name: String?, width: CGFloat) -> some View {
+        Text(verbatim: name ?? "")
+            .font(.caption)
+            .fontWeight(.bold)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 4)
+            .frame(width: width, height: rowHeight)
+            .background(Color(.tertiarySystemBackground))
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.secondary.opacity(0.3)).frame(height: 1)
+            }
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 1)
+            }
     }
 
     /// One column of cells, one per row, with lines between them.

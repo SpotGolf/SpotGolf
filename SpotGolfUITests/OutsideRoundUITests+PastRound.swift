@@ -29,13 +29,6 @@ extension OutsideRoundUITests {
         hypot(a.midX - b.midX, a.midY - b.midY)
     }
 
-    private func attachScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     // MARK: - Layout
 
     func testPastRoundShowsHolesLikeARoundInPlay() throws {
@@ -215,6 +208,7 @@ extension OutsideRoundUITests {
         XCTAssertTrue(element("ScorecardOut").exists, "The front nine should have an Out column")
         XCTAssertTrue(element("ScorecardIn").exists, "The back nine should have an In column")
         XCTAssertTrue(element("ScorecardTot").exists, "The scorecard should have a total column")
+        XCTAssertFalse(element("ScorecardNine-1").exists, "A course with two nines should not name them")
         attachScreenshot("Scorecard portrait")
 
         XCUIDevice.shared.orientation = .landscapeLeft
